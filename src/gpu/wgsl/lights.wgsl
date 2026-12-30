@@ -346,13 +346,103 @@ fn veilAt(v: u32, d: vec3f) -> f32 {
   let k = mix(mix(veilCell(at, a + i0), veilCell(at, a + i1), q.x), mix(veilCell(at, a + w + i0), veilCell(at, a + w + i1), q.x), q.y) / 255.0;
   return k * k;
 }
+fn nightHash(a: u32, b: u32, c: u32) -> u32 {
+  var h = (a * 0x9e3779b1u) ^ (b * 0x85ebca6bu) ^ (c * 0xc2b2ae35u);
+  h ^= h >> 16u;
+  h *= 0x7feb352du;
+  h ^= h >> 15u;
+  h *= 0x846ca68bu;
+  return h ^ (h >> 16u);
+}
+fn nightUnit(h: u32) -> f32 { return f32(h >> 8u) / 16777216.0; }
+fn nightStep(a: f32, b: f32, x: f32) -> f32 { let t = clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
+fn nightMany(p: vec3f, s: u32) -> f32 { return noise3(p, s) + 0.55 * noise3(p * 2.3, s + 1u) + 0.32 * noise3(p * 5.1, s + 2u) + 0.2 * noise3(p * 11.0, s + 3u); }
+/// Estrellas, Vía Láctea y luna: gemela de nightSky en src/render/night.ts, que cuenta qué es cada número
+fn nightSky(N: u32, d: vec3f, px: f32, clear: f32) -> vec3f {
+  var c = vec3f(0.0);
+  if (d.z <= 0.0 || !(clear > 0.0)) { return c; }
+  let thin = clear * nightStep(0.0, 0.3, d.z);
+  var hidden = 0.0;
+  let R = F(N + 1u);
+  if (R > 0.0) {
+    let m = F3(N + 3u);
+    let e = d - m;
+    let far = length(e);
+    let edge = max(px * 0.5, R * 0.01);
+    if (far < R + edge) {
+      let right = F3(N + 9u);
+      let up = cross(m, right);
+      let a = dot(e, right) / R;
+      let b = dot(e, up) / R;
+      let h = sqrt(max(0.0, 1.0 - a * a - b * b));
+      let n = right * a + up * b - m * h;
+      let sea = nightStep(-0.12, 0.3, noise3(vec3f(a * 1.6 + 3.1, b * 1.6 + 1.7, h * 1.6), 5u) + 0.45 * noise3(vec3f(a * 4.1, b * 4.1 + 2.2, h * 4.1), 9u));
+      let rough = noise3(vec3f(a, b, h) * 13.0, 3u);
+      let spot = length(vec2f(a + 0.12, b + 0.68));
+      let tone = (0.42 + 0.58 * sea + 0.09 * rough) * (1.0 + 0.5 * exp(-spot * spot * 60.0)) + 0.13 * exp(-spot * 3.2) * max(0.0, noise3(vec3f(atan2(b + 0.68, a + 0.12) * 4.0, 0.5, 0.5), 21u)) * 2.0;
+      let lit = dot(n, F3(N + 6u));
+      let k = F(N + 2u) * clear * nightStep(0.0, 0.06, d.z) * tone * select(0.0, pow(max(lit, 1e-9), 0.45), lit > 0.0) + 0.004;
+      hidden = min(1.0, (R + edge - far) / (2.0 * edge));
+      c += k * hidden * vec3f(1.0, 0.97, 0.9);
+    }
+  }
+  let force = F(N) * thin * (1.0 - hidden);
+  if (!(force > 0.0)) { return c; }
+  let off = dot(d, vec3f(0.52, -0.38, 0.765));
+  let belt = exp(-(off * off) / 0.035);
+  if (belt > 0.004) {
+    let w = off + 0.05 * noise3(d * 3.0, 51u);
+    let cloud = max(0.0, 0.55 + 0.75 * nightMany(d * 3.2, 41u));
+    let dust = nightStep(-0.1, 0.5, nightMany(d * 4.6, 61u)) * exp(-(w * w) / 0.0045);
+    let core = exp(-(w * w) / 0.009);
+    c += 0.0065 * force * (0.45 * belt + 0.9 * core) * cloud * (1.0 - 0.92 * dust) * vec3f(0.9 + 0.25 * core, 0.95, 1.12 - 0.2 * core);
+  }
+  let ab = abs(d);
+  let f = select(select(select(4u, 3u, d.y > 0.0), select(2u, 1u, d.x > 0.0), ab.x >= ab.y), 0u, ab.z >= ab.x && ab.z >= ab.y);
+  let big = select(select(ab.y, ab.x, f < 3u), ab.z, f == 0u);
+  let p = select(select(d.x, d.y, f < 3u), d.x, f == 0u) / big;
+  let q = select(d.z, d.y, f == 0u) / big;
+  let u = atan(p) * (4.0 / PI);
+  let v = atan(q) * (4.0 / PI);
+  for (var l = 0u; l < 3u; l++) {
+    let L = select(select(vec3f(190.0, 0.13, 0.17), vec3f(74.0, 0.11, 0.6), l == 1u), vec3f(24.0, 0.1, 2.4), l == 0u);
+    let i = floor((u * 0.5 + 0.5) * L.x);
+    let j = floor((v * 0.5 + 0.5) * L.x);
+    let h = nightHash(u32(i) + 512u * f, u32(j), 77u + l);
+    if (nightUnit(h) > L.y * select(0.6 + 0.8 * belt, 1.0, l == 0u)) { continue; }
+    let su = tan((((i + 0.22 + 0.56 * nightUnit(nightHash(h, 5u, 1u))) / L.x) * 2.0 - 1.0) * (PI / 4.0));
+    let sv = tan((((j + 0.22 + 0.56 * nightUnit(nightHash(h, 9u, 2u))) / L.x) * 2.0 - 1.0) * (PI / 4.0));
+    let s = 1.0 / sqrt(1.0 + su * su + sv * sv);
+    let m = nightUnit(nightHash(h, 3u, 3u));
+    let bright = L.z * (0.1 + 0.9 * m * m * m * m * m);
+    let r = max(0.00042 * (1.0 + 0.8 * m * select(1.0, 0.0, l == 0u)), px * 0.62);
+    let e = vec2f(p - su, q - sv) * s;
+    let d2 = dot(e, e) / (r * r);
+    if (d2 > 6.0) { continue; }
+    let k = force * bright * exp(-d2) * min(1.0, (0.00055 / r) * (0.00055 / r) * 1.6);
+    let t = nightUnit(nightHash(h, 7u, 4u));
+    let warm = max(0.0, 1.0 - t / 0.28);
+    let cold = max(0.0, (t - 0.55) / 0.45);
+    c += k * vec3f(1.0 - 0.38 * cold, 1.0 - 0.3 * warm - 0.16 * cold, 1.0 - 0.62 * warm);
+  }
+  return c;
+}
 /// Como envRadiance, para lo que se mira de frente o en un espejo: con las nubes altas en todo su detalle
 fn envSeen(d: vec3f) -> vec3f {
   let e = S.env;
   let v = data[e + 23u];
-  if (v == 0u || d.z <= 0.0) { return envRadiance(d); }
+  let night = data[e + 26u];
+  if (d.z <= 0.0 || (v == 0u && night == 0u)) { return envRadiance(d); }
   let p = vec3f(F(e) * d.x + F(e + 1u) * d.y, -F(e + 1u) * d.x + F(e) * d.y, d.z);
-  return mix(envImage(data[v + 3u], p), envImage(data[v + 4u], p), veilAt(v, p)) * F(e + 2u);
+  var c = vec3f(0.0);
+  var clear = 1.0;
+  if (v == 0u) { c = envImage(data[e + 19u], p); } else {
+    let k = veilAt(v, p);
+    c = mix(envImage(data[v + 3u], p), envImage(data[v + 4u], p), k);
+    clear = 1.0 - k;
+  }
+  if (night != 0u) { c += nightSky(night, p, S.pixelAngle, clear); }
+  return c * F(e + 2u);
 }
 /// El aire hasta lo lejos (src/render/aerial.ts): cuánto deja pasar un tramo y la luz que pone por delante
 struct Afar { through: vec3f, light: vec3f }

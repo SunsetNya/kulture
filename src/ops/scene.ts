@@ -3,6 +3,7 @@
 // altura, con el mismo convenio de ángulos que `look`). Las luces se pueden pedir por nivel («bien iluminado»)
 // en vez de por vatios, que a ciegas no se aciertan.
 
+import { DEFAULT_MOON, type Night } from "../render/night.ts"
 import { createRequire } from "node:module"
 import { joinSheet, readSheet } from "../draw/pens.ts"
 import { lightTable } from "../light/files.ts"
@@ -363,6 +364,9 @@ const opticsParams = {
 const orthoParam = S.any("Sin perspectiva (alzados, planos): cuántos metros abarca el lado mayor de la imagen. null = con perspectiva.", { optional: true, nullable: true })
 const rollParam = S.num("Inclina la cámara sobre su eje, en grados (horizonte torcido).", { optional: true, min: -180, max: 180 })
 const bendParam = S.any("Lente que dobla las rectas hacia los bordes: \"action\" (cámara de acción, tipo GoPro; con lens de 14 a 20), o [k1, k2], como los da una calibración (radio en focales; k1 negativo, barril). null = lente perfecta. Se ve en render; look enseña la lente perfecta.", { optional: true, nullable: true })
+const fisheyeParam = S.any("Ojo de pez: los grados que abarca de esquina a esquina (180, lo corriente), o { degrees: 180, circle: true } para el círculo entero con negro alrededor (cúpulas). null = lente normal. Se ve en render; look enseña solo el centro.", { optional: true, nullable: true })
+const shiftParam = S.any("Lente corrida sin girar la cámara: [a la derecha, hacia arriba], en partes del lado mayor de la imagen (0.2 = un quinto). null = centrada.", { optional: true, nullable: true })
+const uprightParam = S.bool("Verticales rectas, como en las fotos de arquitectura: mira a lo mismo sin que los edificios se caigan hacia atrás.", { optional: true })
 /** Las de acción, medidas en un vídeo: unos 100° de ancho con 17.5 mm. */
 const ACTION: [number, number] = [-0.136, 0.027]
 function bendOf(p: Record<string, any>, c: CameraDef, ortho: number | null): CameraDef["bend"] {
@@ -379,8 +383,19 @@ function orthoOf(p: Record<string, any>, c: CameraDef): number | null {
   if (ortho !== null) for (const k of ["fstop", "lens"]) if (p[k] !== undefined && p[k] !== null) throw new KultureError("bad_params", `Una cámara ortográfica no tiene objetivo: \`${k}\` no sirve con \`ortho\`.`, { path: k, hint: "Para acercarte o alejarte, cambia `ortho`. Para que tenga perspectiva y desenfoque, `ortho: null`." })
   return ortho
 }
+/** El ojo de pez, la lente corrida y las verticales rectas; lo que no se diga se queda como estaba. */
+function lensOf(p: Record<string, any>, c: CameraDef, ortho: number | null): Pick<CameraDef, "fisheye" | "shift" | "upright"> {
+  const wide = p.fisheye === undefined ? (c.fisheye ?? null) : typeof p.fisheye === "number" ? { degrees: p.fisheye, circle: false } : p.fisheye, off = p.shift === undefined ? (c.shift ?? null) : p.shift, upright = p.upright ?? c.upright ?? false
+  if (wide !== null && !(typeof wide === "object" && typeof wide.degrees === "number" && wide.degrees >= 10 && wide.degrees <= 360 && (wide.circle === undefined || typeof wide.circle === "boolean") && Object.keys(wide).every((k) => k === "degrees" || k === "circle"))) throw new KultureError("bad_params", "`fisheye` son los grados que abarca, de 10 a 360, o { degrees, circle }, o null.", { path: "fisheye", received: p.fisheye, example: { fisheye: 180 } })
+  if (off !== null && !(Array.isArray(off) && off.length === 2 && off.every((x) => typeof x === "number" && Math.abs(x) <= 2))) throw new KultureError("bad_params", "`shift` son dos números entre −2 y 2 ([a la derecha, hacia arriba]), o null.", { path: "shift", received: p.shift, example: { shift: [0, 0.2] } })
+  if (wide !== null && ortho !== null) throw new KultureError("bad_params", "Una cámara ortográfica no tiene objetivo: `fisheye` no sirve con `ortho`.", { path: p.fisheye === undefined ? "ortho" : "fisheye" })
+  for (const k of ["shift", "upright", "bend", "fstop"]) if (p.fisheye && p[k]) throw new KultureError("bad_params", `Un ojo de pez no lleva \`${k}\`.`, { path: k, hint: "Para volver a la lente normal, `fisheye: null`." })
+  return { fisheye: wide && { degrees: wide.degrees, circle: !!wide.circle }, shift: off && (off[0] || off[1]) ? [off[0], off[1]] : null, upright }
+}
+/** Solo lo que tiene: una cámara corriente se guarda como siempre. */
+const lensOnly = (l: Pick<CameraDef, "fisheye" | "shift" | "upright">): Partial<CameraDef> => ({ ...(l.fisheye ? { fisheye: l.fisheye } : {}), ...(l.shift ? { shift: l.shift } : {}), ...(l.upright ? { upright: true } : {}) })
 /** Con qué mira, para la respuesta. */
-export const glass = (c: CameraDef): Record<string, unknown> => ({ ...(c.ortho ? { ortho: r3(c.ortho) } : { lens: c.lens }), ...(c.roll ? { roll: r3(c.roll) } : {}), ...(c.bend ? { bend: c.bend } : {}) })
+export const glass = (c: CameraDef): Record<string, unknown> => ({ ...(c.ortho ? { ortho: r3(c.ortho) } : { lens: c.lens }), ...(c.roll ? { roll: r3(c.roll) } : {}), ...(c.bend ? { bend: c.bend } : {}), ...(c.fisheye ? { fisheye: c.fisheye.circle ? c.fisheye : c.fisheye.degrees } : {}), ...(c.shift ? { shift: c.shift } : {}), ...(c.upright ? { upright: true } : {}) })
 /** Lee apertura y enfoque; lo que no se diga se queda como estaba. */
 function optics(tx: Tx, p: Record<string, any>, old: CameraDef): Pick<CameraDef, "fstop" | "focus" | "blades" | "exposure"> {
   let fstop = old.fstop ?? null
@@ -412,6 +427,9 @@ defineOp({
     lens: S.num("Focal en mm: 24 angular, 50 normal, 85 retrato (aplana y favorece al producto). 50 si no se dice.", { optional: true, min: 8, max: 600 }),
     ortho: orthoParam,
     bend: bendParam,
+    fisheye: fisheyeParam,
+    shift: shiftParam,
+    upright: uprightParam,
     roll: rollParam,
     ...opticsParams,
     active: S.bool("Usarla para el render (por defecto, sí si no hay otra activa).", { optional: true }),
@@ -419,7 +437,7 @@ defineOp({
   examples: [{ name: "camara", at: [1.2, -2, 1], lookAt: "pieza", lens: 70 }, { name: "detalle", at: [0.4, -0.7, 0.4], lookAt: "pieza", lens: 85, fstop: 2.8 }],
   run(tx, p) {
     const aim = pointOf(tx, p.lookAt, "lookAt")
-    const ortho = orthoOf(p, DEFAULT_CAMERA), bend = bendOf(p, DEFAULT_CAMERA, ortho), camera: CameraDef = { ...DEFAULT_CAMERA, lens: p.lens ?? DEFAULT_CAMERA.lens, aim, ...optics(tx, p, DEFAULT_CAMERA), ortho, ...(bend ? { bend } : {}), roll: p.roll ?? 0 }
+    const ortho = orthoOf(p, DEFAULT_CAMERA), bend = bendOf(p, DEFAULT_CAMERA, ortho), camera: CameraDef = { ...DEFAULT_CAMERA, lens: p.lens ?? DEFAULT_CAMERA.lens, aim, ...optics(tx, p, DEFAULT_CAMERA), ortho, ...(bend ? { bend } : {}), ...lensOnly(lensOf(p, DEFAULT_CAMERA, ortho)), roll: p.roll ?? 0 }
     const o = tx.add({ name: p.name ?? "camara", camera, t: p.at, r: aimEuler(p.at, aim, camera.roll) })
     if (p.active ?? !tx.scene.camera) tx.setScene({ camera: o.id })
     tx.focus(p.at)
@@ -438,6 +456,9 @@ defineOp({
     lens: S.num("Focal en mm.", { optional: true, min: 8, max: 600 }),
     ortho: orthoParam,
     bend: bendParam,
+    fisheye: fisheyeParam,
+    shift: shiftParam,
+    upright: uprightParam,
     roll: rollParam,
     ...opticsParams,
     active: S.bool("Usarla para el render.", { optional: true }),
@@ -448,7 +469,7 @@ defineOp({
     const w = worldMatrix(tx.state, o)
     const at: Vec3 = p.at ?? m4.point(w, [0, 0, 0])
     const aim = p.lookAt !== undefined ? pointOf(tx, p.lookAt, "lookAt") : aimNow(tx.state, o, o.camera.aim)
-    const ortho = orthoOf(p, o.camera), camera: CameraDef = { ...o.camera, lens: p.lens ?? o.camera.lens, aim, ...optics(tx, p, o.camera), ortho, bend: bendOf(p, o.camera, ortho), roll: p.roll ?? o.camera.roll ?? 0 }
+    const { fisheye: _f, shift: _s, upright: _u, ...plain } = o.camera, ortho = orthoOf(p, o.camera), camera: CameraDef = { ...plain, ...lensOnly(lensOf(p, o.camera, ortho)), lens: p.lens ?? o.camera.lens, aim, ...optics(tx, p, o.camera), ortho, bend: bendOf(p, o.camera, ortho), roll: p.roll ?? o.camera.roll ?? 0 }
     tx.update(o.id, { camera })
     if (p.at || p.lookAt !== undefined || p.roll !== undefined) settle(tx, o, at, aimEuler(at, aim, camera.roll))
     if (p.active === true) tx.setScene({ camera: o.id })
@@ -543,6 +564,21 @@ function sunOf(tx: Tx): SkySun | null {
   const d = m4.dir(worldMatrix(tx.state, o), [0, 0, 1])
   return { ...DEFAULT_SUN, elevation: r3((Math.asin(Math.min(1, Math.max(-1, d[2]))) * 180) / Math.PI), azimuth: r3((Math.atan2(d[0], -d[1]) * 180) / Math.PI) }
 }
+/** Lee la noche: con el sol bien puesto, las estrellas salen solas. */
+function nightOf(stars: number | undefined, moon: unknown, old: Night | undefined, up: number): Night | undefined {
+  const bad = (path: string, why: string): never => { throw new KultureError("bad_params", `\`${path}\`: ${why}.`, { path, received: moon, example: { op: "scene.environment", sunElevation: -14, moon: { elevation: 30, azimuth: 150, phase: 0.8 } } }) }
+  let m = old?.moon
+  if (moon === null || moon === false) m = undefined
+  else if (moon === true) m ??= DEFAULT_MOON
+  else if (moon !== undefined) {
+    if (typeof moon !== "object" || Array.isArray(moon)) bad("moon", "es true, { elevation, azimuth, phase, size, light } o null")
+    const span: Record<string, [number, number]> = { elevation: [-2, 90], azimuth: [-720, 720], phase: [-1, 1], size: [0.1, 30], light: [0, 1] }, given = moon as Record<string, unknown>
+    for (const [k, v] of Object.entries(given)) { if (!span[k]) bad(`moon.${k}`, `no existe; hay ${Object.keys(span).join(", ")}`); if (typeof v !== "number" || !(v >= span[k][0] && v <= span[k][1])) bad(`moon.${k}`, `es un número entre ${span[k][0]} y ${span[k][1]}`) }
+    m = { ...(m ?? DEFAULT_MOON), ...(given as Partial<typeof DEFAULT_MOON>) }
+  }
+  const s = stars ?? old?.stars ?? (up < -4 || m ? 1 : 0)
+  return s || m || old ? { stars: s, ...(m ? { moon: m } : {}) } : undefined
+}
 /** Lee las nubes altas de un cielo: una cantidad, los ajustes que cambian o null. */
 function cloudsOf(v: unknown, old: Clouds | undefined): Clouds | undefined {
   const bad = (path: string, why: string): never => {
@@ -600,16 +636,18 @@ defineOp({
     belt: S.any("sky: color que tiñe la franja del horizonte (los 3° de más abajo): polvo, humo de ciudad, el cinturón rosado frente a un sol bajo. null lo quita.", { optional: true, nullable: true }),
     polarizer: S.num("sky: filtro polarizador delante de la cámara: oscurece el cielo a 90° del sol y las nubes resaltan. 0 nada, 0.3 se nota, 1 cielo casi negro. No cambia la luz de la escena.", { optional: true, min: 0, max: 1 }),
     clouds: S.any("sky: nubes altas, cirros finos peinados por el viento. Cuánto cielo ocupan (0.3 unos mechones, 1 cubierto) o { amount, heading (hacia dónde los lleva el viento, como sunAzimuth), size, opacity, seed, wisps }. wisps: mechones colocados, [{ from: [rumbo, altura], to: [rumbo, altura], width, opacity, bend, hook, soft }] en grados. null las quita. Se ven con scene.set { background: 'environment' }.", { optional: true, nullable: true }),
+    stars: S.num("sky: estrellas, con el sol puesto (sunElevation por debajo de −4; negro del todo, −13). 1, como en el campo; 0, ninguna; 3, de foto larga. Salen solas de noche.", { optional: true, min: 0, max: 20 }),
+    moon: S.any("sky: la luna, que se ve y alumbra: true, o { elevation, azimuth (como el sol), phase (1 llena, 0.5 media, 0.15 fina; en negativo, la otra media), size (grados: 0.53 la real, 1.5 de película), light (0.05 noche clara; 0.01, cerrada) }. null la quita.", { optional: true, nullable: true }),
     image: S.str("image: foto esférica .hdr o .exr dentro de proyectos/. Su centro queda detrás de lo que se fotografía de frente.", { optional: true }),
     top: S.color("Color del cielo (preset color).", { optional: true }),
     horizon: S.color("Color del horizonte (preset color).", { optional: true }),
     bottom: S.color("Color del suelo (preset color).", { optional: true }),
   },
-  examples: [{ preset: "studio", strength: 0.6 }, { preset: "sky", sunElevation: 12, sunAzimuth: -60 }, { hour: 18.5, latitude: 40, day: 172 }, { preset: "sky", sunElevation: 45, sunPattern: { gobo: "leaves", scale: 3 } }, { sunElevation: 14, altitude: 3500, clouds: { amount: 0.4, heading: 70 } }, { top: "#1c2a4a", horizon: "#c8b9a6", bottom: "#2a2622" }],
+  examples: [{ preset: "studio", strength: 0.6 }, { preset: "sky", sunElevation: 12, sunAzimuth: -60 }, { hour: 18.5, latitude: 40, day: 172 }, { preset: "sky", sunElevation: 45, sunPattern: { gobo: "leaves", scale: 3 } }, { sunElevation: 14, altitude: 3500, clouds: { amount: 0.4, heading: 70 } }, { sunElevation: -14, moon: { elevation: 30, azimuth: 150, phase: 0.8, size: 1.2 } }, { top: "#1c2a4a", horizon: "#c8b9a6", bottom: "#2a2622" }],
   run(tx, p) {
     const old = tx.scene.environment
     const colors = p.top !== undefined || p.horizon !== undefined || p.bottom !== undefined
-    const timed = ["hour", "day", "latitude", "north", "longitude", "utc"].some((k) => p[k] !== undefined), solar = timed || p.sunElevation !== undefined || p.sunAzimuth !== undefined || p.haze !== undefined || p.sunSize !== undefined || p.sunPattern !== undefined || p.altitude !== undefined || p.polarizer !== undefined || p.belt !== undefined || p.clouds !== undefined
+    const timed = ["hour", "day", "latitude", "north", "longitude", "utc"].some((k) => p[k] !== undefined), solar = timed || p.sunElevation !== undefined || p.sunAzimuth !== undefined || p.haze !== undefined || p.sunSize !== undefined || p.sunPattern !== undefined || p.stars !== undefined || p.moon !== undefined || p.altitude !== undefined || p.polarizer !== undefined || p.belt !== undefined || p.clouds !== undefined
     if (!colors && !solar && p.preset === undefined && p.strength === undefined && p.rotation === undefined && p.image === undefined)
       throw new KultureError("bad_params", "Indica qué cambia del entorno: preset, strength, rotation, sunElevation, image o colores.", { example: { op: "scene.environment", preset: "soft" } })
     if (timed && (p.sunElevation !== undefined || p.sunAzimuth !== undefined)) throw new KultureError("bad_params", "El sol se pone por la hora (`hour`) o por su altura y su rumbo (`sunElevation`, `sunAzimuth`), no de las dos maneras.", { path: "hour", example: { op: "scene.environment", hour: 18.5, latitude: 40 } })
@@ -637,6 +675,8 @@ defineOp({
       if (p.belt != null && !normalizeColor(p.belt)) throw new KultureError("bad_params", "`belt` es un color o null.", { path: "belt", received: p.belt })
       const altitude = p.altitude ?? base.altitude, polarizer = p.polarizer ?? base.polarizer, belt = p.belt === undefined ? base.belt : p.belt === null ? undefined : normalizeColor(p.belt), clouds = p.clouds === undefined ? base.clouds : cloudsOf(p.clouds, base.clouds)
       sun = { ...sun, ...(altitude ? { altitude } : {}), ...(polarizer ? { polarizer } : {}), ...(belt ? { belt } : {}), ...(clouds ? { clouds } : {}) }
+      const night = nightOf(p.stars, p.moon, base.night, sun.elevation)
+      if (night) sun = { ...sun, night }
       // Por la hora: de ella salen su altura y su rumbo, y se guarda para poder seguir por ahí. Dicho a mano, la hora ya no manda
       if (timed || (base.when && p.sunElevation === undefined && p.sunAzimuth === undefined)) sun = timedSun({ ...sun, when: { hour: p.hour ?? base.when?.hour ?? 12, day: p.day ?? base.when?.day ?? 80, latitude: p.latitude ?? base.when?.latitude ?? 40, north: p.north ?? base.when?.north ?? 180, ...Object.fromEntries((["longitude", "utc"] as const).flatMap((k) => { const v = p[k] ?? base.when?.[k]; return v === undefined ? [] : [[k, v]] })) } })
       if (pattern) lightTable({ ...DEFAULT_LIGHT, type: "sun", pattern }), (sun = { ...sun, pattern })

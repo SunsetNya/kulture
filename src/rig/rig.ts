@@ -9,6 +9,7 @@
 // Composición: mundo_i = mundo_padre · reposoLocal_i · poseLocal_i. La matriz de piel de un hueso lleva un punto
 // del reposo a donde está con la pose: piel_i = mundo_i · reposo_i⁻¹.
 
+import type { Midways } from "./midway.ts"
 import { bentCorners, bentPoints, transformer } from "./skinning.ts"
 import type { Slopes } from "./slopes.ts"
 import { hypot } from "../math/vec.ts"
@@ -89,6 +90,10 @@ export type Skin = {
   readonly bind: readonly number[]
   /** Vínculo rígido: el hueso que mueve toda la malla. */
   readonly bone?: string
+  /** Se dobla sin perder carne (rig/midway.ts): cuántos huesos tenía el esqueleto al vincular. Sin él, mezcla sencilla. */
+  readonly full?: number
+  /** Los centros de giro de la piel que lleva debajo: una prenda gira alrededor de los mismos. */
+  readonly mid?: Midways
   /** Pasadas de suavizado de los pesos automáticos (2 si falta). */
   readonly smooth?: number
   /** Los huesos (con lo que cuelga de ellos) que no tiran de esta malla: la coleta, de la cabeza. */

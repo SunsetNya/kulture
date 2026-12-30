@@ -503,9 +503,11 @@ export function flow(job: FlowJob): FlowResult {
         ax = to[0]; ay = to[1]; az = to[2]
       }
       const dx = ax - px, dy = ay - py, dz = az - pz, far = Math.sqrt(dx * dx + dy * dy + dz * dz)
-      const side = wall.sd[Math.floor((px - lo[0]) * inv) + X * Math.floor((py - lo[1]) * inv) + XY * Math.floor((pz - lo[2]) * inv)]
+      const ci = Math.floor((px - lo[0]) * inv), cj = Math.floor((py - lo[1]) * inv), ck = Math.floor((pz - lo[2]) * inv), side = wall.sd[ci + X * cj + XY * ck]
       if (side < 0.8 * h) { const k = Math.exp(-dt * slow * Math.min(1, 1.2 - side / h)); for (let c = 0; c < 3; c++) V[q * 3 + c] *= k; for (let c = 0; c < 9; c++) C[q * 9 + c] *= k }
-      if (wall.probe && side < 0.87 * h + far + 1.5 * gap) {
+      // Del centro de su casilla a la pared hay `side`: de ella, como poco, eso menos lo que se aparta del centro
+      const ux = px - lo[0] - (ci + 0.5) * h, uy = py - lo[1] - (cj + 0.5) * h, uz = pz - lo[2] - (ck + 0.5) * h
+      if (wall.probe && side < Math.sqrt(ux * ux + uy * uy + uz * uz) + far + 1.5 * gap + 1e-9) {
         if (far > 1e-9) {
           const hit = wall.probe!.cast([px, py, pz], [dx / far, dy / far, dz / far], far + gap)
           if (hit) { const s = Math.max(0, hit.t - gap) / far; (ax = px + dx * s), (ay = py + dy * s), (az = pz + dz * s) }

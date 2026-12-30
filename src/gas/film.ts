@@ -2,7 +2,7 @@
 // en la receta de su volumen (VolumeDef.film), y quien lo mira abre solo los dos fotogramas entre los que cae.
 
 import type { Vec3 } from "../math/vec.ts"
-import { zstdCompress, zstdDecompressSync, constants } from "../core/zip.ts"
+import { zstdCompress, zstdCompressSync, zstdDecompressSync, constants } from "../core/zip.ts"
 
 /** Un fotograma: dónde empieza en `data` y cuánto ocupa, y qué trozo de la rejilla lleva (de qué celda, y cuántas). Sin celdas, no hay nada. */
 export type GasFrame = { readonly at: number; readonly bytes: number; readonly lo: Vec3; readonly n: Vec3; readonly hot: boolean }
@@ -29,6 +29,49 @@ export type GasNow = { readonly lo: Vec3; readonly n: Vec3; readonly smoke: Uint
 
 /** Por debajo de esto no se ve nada: humo (en raíz) y calor. Guardarlo era un tercio de lo que ocupaba. */
 const FAINT = 5, COLD = 16
+const LIGHT = { params: { [constants.ZSTD_c_compressionLevel]: 1 } }
+/** De una rejilla entera (dos bytes por celda, humo y calor), el trozo donde hay algo: primero el humo y después, si quema, el calor. */
+function cropped(raw: Uint8Array, cells: Vec3, warmth: boolean): { lo: Vec3; n: Vec3; hot: boolean; out: Uint8Array } {
+  const [nx, ny, nz] = cells, words = new Uint16Array(raw.buffer, raw.byteOffset, nx * ny * nz), lo = [nx, ny, nz], hi = [-1, -1, -1]
+  let hot = false
+  for (let z = 0, i = 0; z < nz; z++) for (let y = 0; y < ny; y++) {
+    let a = -1, b = -1
+    for (let x = 0; x < nx; x++, i++) {
+      const w = words[i]
+      if (!w) continue
+      const warm = warmth && w >> 8 >= COLD
+      if (!warm && (w & 255) < FAINT) continue
+      hot ||= warm
+      if (a < 0) a = x
+      b = x
+    }
+    if (a < 0) continue
+    if (a < lo[0]) lo[0] = a
+    if (b > hi[0]) hi[0] = b
+    if (y < lo[1]) lo[1] = y
+    if (y > hi[1]) hi[1] = y
+    if (z < lo[2]) lo[2] = z
+    hi[2] = z
+  }
+  if (hi[0] < 0) return { lo: [0, 0, 0], n: [0, 0, 0], hot: false, out: new Uint8Array(0) }
+  // Una celda más por cada lado: que acabe en nada, y no cortado
+  const from = lo.map((v) => Math.max(0, v - 1)) as Vec3, n = hi.map((v, c) => Math.min(cells[c] - 1, v + 1) - from[c] + 1) as Vec3, count = n[0] * n[1] * n[2], out = new Uint8Array(count * (hot ? 2 : 1))
+  for (let z = 0, o = 0; z < n[2]; z++) for (let y = 0; y < n[1]; y++) {
+    const row = from[0] + nx * (from[1] + y + ny * (from[2] + z))
+    for (let x = 0; x < n[0]; x++, o++) {
+      const w = words[row + x]
+      if ((w & 255) >= FAINT) out[o] = w & 255
+      if (hot && w >> 8 >= COLD) out[count + o] = w >> 8
+    }
+  }
+  return { lo: from, n, hot, out }
+}
+/** Lo mismo que un GasReel, de una vez: fotogramas que ya están hechos. */
+export function filmed(raws: readonly Uint8Array[], cells: Vec3, warmth: boolean): Pick<GasFilm, "frames" | "data"> {
+  const all = raws.map((raw) => { const { out, ...f } = cropped(raw, cells, warmth); return { ...f, bytes: out.length ? new Uint8Array(zstdCompressSync(out, LIGHT)) : out } }), data = new Uint8Array(new SharedArrayBuffer(all.reduce((n, f) => n + f.bytes.length, 0)))
+  let at = 0
+  return { frames: all.map(({ bytes, ...f }) => { data.set(bytes, at); at += bytes.length; return { at: at - bytes.length, bytes: bytes.length, ...f } }), data }
+}
 /** Va juntando los fotogramas de una simulación según salen. */
 export class GasReel {
   private readonly cells: Vec3
@@ -38,39 +81,8 @@ export class GasReel {
   constructor(cells: Vec3, warm = true) { this.cells = cells; this.warm = warm }
   /** `raw`: dos bytes por celda, humo y calor. */
   add(raw: Uint8Array): void {
-    const [nx, ny, nz] = this.cells, words = new Uint16Array(raw.buffer, raw.byteOffset, nx * ny * nz), lo = [nx, ny, nz], hi = [-1, -1, -1]
-    let hot = false
-    for (let z = 0, i = 0; z < nz; z++) for (let y = 0; y < ny; y++) {
-      let a = -1, b = -1
-      for (let x = 0; x < nx; x++, i++) {
-        const w = words[i]
-        if (!w) continue
-        const warm = this.warm && w >> 8 >= COLD
-        if (!warm && (w & 255) < FAINT) continue
-        hot ||= warm
-        if (a < 0) a = x
-        b = x
-      }
-      if (a < 0) continue
-      if (a < lo[0]) lo[0] = a
-      if (b > hi[0]) hi[0] = b
-      if (y < lo[1]) lo[1] = y
-      if (y > hi[1]) hi[1] = y
-      if (z < lo[2]) lo[2] = z
-      hi[2] = z
-    }
-    if (hi[0] < 0) return void this.jobs.push(Promise.resolve({ lo: [0, 0, 0], n: [0, 0, 0], hot: false, bytes: new Uint8Array(0) }))
-    // Una celda más por cada lado: que acabe en nada, y no cortado
-    const from = lo.map((v) => Math.max(0, v - 1)) as Vec3, n = hi.map((v, c) => Math.min(this.cells[c] - 1, v + 1) - from[c] + 1) as Vec3, count = n[0] * n[1] * n[2], out = new Uint8Array(count * (hot ? 2 : 1))
-    for (let z = 0, o = 0; z < n[2]; z++) for (let y = 0; y < n[1]; y++) {
-      const row = from[0] + nx * (from[1] + y + ny * (from[2] + z))
-      for (let x = 0; x < n[0]; x++, o++) {
-        const w = words[row + x]
-        if ((w & 255) >= FAINT) out[o] = w & 255
-        if (hot && w >> 8 >= COLD) out[count + o] = w >> 8
-      }
-    }
-    this.jobs.push(zstdCompress(out, { params: { [constants.ZSTD_c_compressionLevel]: 1 } }).then((bytes) => ({ lo: from, n, hot, bytes })))
+    const f = cropped(raw, this.cells, this.warm)
+    this.jobs.push(f.out.length ? zstdCompress(f.out, LIGHT).then((bytes) => ({ lo: f.lo, n: f.n, hot: f.hot, bytes })) : Promise.resolve({ lo: f.lo, n: f.n, hot: f.hot, bytes: f.out }))
   }
   /** Cuántos quedan por comprimir: que no se junten todos en la memoria. */
   async settle(): Promise<void> { await Promise.all(this.jobs) }

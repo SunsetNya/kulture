@@ -67,7 +67,7 @@ export async function published(key?: string): Promise<Release | null> {
   try {
     r = await fetch(address("version.json"), { headers: { "User-Agent": "Kulture" }, signal: AbortSignal.timeout(20_000) })
   } catch (e) {
-    throw new KultureError("offline", "No se ha podido preguntar si hay una versión nueva: no hay conexión con GitHub.", { hint: `Se volverá a probar solo. Detalle: ${(e as Error).message}` })
+    throw new KultureError("offline", "Sin conexión con GitHub", { hint: `Se volverá a probar solo. Detalle: ${(e as Error).message}` })
   }
   if (r.status === 404) return null
   if (!r.ok) throw new KultureError("offline", `GitHub ha contestado ${r.status} al preguntar por la versión nueva.`, { hint: "Se volverá a probar solo." })

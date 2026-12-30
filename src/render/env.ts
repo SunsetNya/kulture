@@ -3,6 +3,7 @@
 // se muestrea por importancia: una tabla de luminancia dice hacia dónde merece la pena lanzar rayos.
 // Kulture es Z arriba y −Y es el frente: «delante» de la escena queda hacia −Y.
 
+import { nightSky } from "./night.ts"
 import { hexToLinear } from "../tex/color.ts"
 import type { Environment } from "../core/scene.ts"
 import { type EnvData, type EnvMap, type Veil, LS } from "./types.ts"
@@ -123,7 +124,7 @@ export function envRadiance(env: EnvData, dx: number, dy: number, dz: number, ou
   out[o + 2] *= a[2]
 }
 
-const over = new Float64Array(3)
+const over = new Float64Array(3), sky3 = new Float64Array(3)
 /** Lo que tapan las nubes altas en una dirección de su cielo. */
 function veilAt(v: Veil, x: number, y: number, z: number): number {
   const W = v.width, H = v.height, u = (Math.atan2(y, x) / (2 * PI)) * W - 0.5
@@ -135,19 +136,29 @@ function veilAt(v: Veil, x: number, y: number, z: number): number {
 }
 /** Como envRadiance, para lo que se mira de frente o en un espejo: con las nubes altas en todo su detalle. */
 export function envSeen(env: EnvData, dx: number, dy: number, dz: number, out: Float64Array, o = 0): void {
-  const v = env.map?.veil
-  if (!v || dz <= 0) return envRadiance(env, dx, dy, dz, out, o)
+  const v = env.map?.veil, N = env.map?.night
+  if (dz <= 0 || (!v && !N)) return envRadiance(env, dx, dy, dz, out, o)
+  if (!v) {
+    envRadiance(env, dx, dy, dz, out, o)
+    const a = env.aux
+    sky3[0] = sky3[1] = sky3[2] = 0
+    nightSky(N!, a[0] * dx + a[1] * dy, -a[1] * dx + a[0] * dy, dz, env.pixel, 1, sky3)
+    for (let c = 0; c < 3; c++) out[o + c] += sky3[c] * a[2]
+    return
+  }
   const a = env.aux, x = a[0] * dx + a[1] * dy, y = -a[1] * dx + a[0] * dy, k = veilAt(v, x, y, dz)
   mapRadiance(env.map!, x, y, dz, out, o, v.clear)
   if (k > 0) mapRadiance(env.map!, x, y, dz, over, 0, v.cloud)
-  for (let c = 0; c < 3; c++) out[o + c] = (out[o + c] + (k > 0 ? (over[c] - out[o + c]) * k : 0)) * a[2]
+  for (let c = 0; c < 3; c++) out[o + c] += k > 0 ? (over[c] - out[o + c]) * k : 0
+  if (N) nightSky(N, x, y, dz, env.pixel, 1 - k, out, o)
+  for (let c = 0; c < 3; c++) out[o + c] *= a[2]
 }
 
 const tmp = new Float64Array(3)
 const lum = (r: number, g: number, b: number) => 0.2126 * r + 0.7152 * g + 0.0722 * b
 
 /** Prepara el entorno: constantes y tabla de importancia (luminancia · sin θ). `map`: su imagen, si es de imagen. Sin `tables`, solo para leer su color. */
-export function makeEnv(e: Environment, map: EnvMap | null = null, tables = true): EnvData {
+export function makeEnv(e: Environment, map: EnvMap | null = null, tables = true, pixel = 5e-4): EnvData {
   const aux = new Float64Array(13)
   const r = (e.rotation * PI) / 180
   aux[0] = Math.cos(r)
@@ -162,7 +173,7 @@ export function makeEnv(e: Environment, map: EnvMap | null = null, tables = true
   const photo = !!map && map.kind === 0
   const fine = photo ? Math.max(1, Math.ceil(map!.width / 1024)) : 1
   const W = photo ? Math.max(16, Math.floor(map!.width / fine)) : 128, H = photo ? Math.max(8, Math.floor(map!.height / fine)) : 64
-  const env: EnvData = { settings: e, map, width: W, height: H, marginal: new Float32Array(H + 1), conditional: new Float32Array(H * (W + 1)), power: 0, aux }
+  const env: EnvData = { settings: e, map, width: W, height: H, marginal: new Float32Array(H + 1), conditional: new Float32Array(H * (W + 1)), power: 0, aux, pixel }
   if (!tables) return env
   let total = 0, flux = 0
   const n = photo ? fine : 1

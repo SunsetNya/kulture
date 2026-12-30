@@ -96,15 +96,44 @@ fn spread(@builtin(global_invocation_id) id: vec3u) {
 
 // ------------------------------------------------------------------ curvas (tone.ts)
 
-fn agxCurve(v: vec3f) -> vec3f {
-  let pivot = 10.0 / 16.499999;
-  let x = saturate(pivot + ((log2(max(v, vec3f(1e-10))) + 12.47393) / 16.499999 - pivot) * L.contrast);
-  let x2 = x * x;
-  let x4 = x2 * x2;
-  return 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
+/// AgX entera, como en tone.ts: el paso de luz de 0 a 1, la curva, y lo que hace falta para que cada color conserve su tono y quepa en la pantalla
+const PIVOT = 0.60606061;
+const KNEE = 0.48943709;
+const AGX_TOE = -0.56567561;
+const AGX_SHOULDER = 0.71519829;
+fn agxStop(v: vec3f) -> vec3f { return saturate(PIVOT + log2(max(v, vec3f(1e-10)) / 0.18) / 16.5 * L.contrast); }
+fn agxFilm(x: vec3f) -> vec3f {
+  let k = select(vec3f(AGX_SHOULDER), vec3f(AGX_TOE), x < vec3f(PIVOT));
+  let t = 2.4 * (x - PIVOT) / k;
+  return pow(max(k * t / pow(1.0 + pow(max(t, vec3f(0.0)), vec3f(1.5)), vec3f(0.66666667)) + KNEE, vec3f(0.0)), vec3f(2.4));
 }
-/// x^2.2; por encima de 1, sigue recto
-fn pow22(v: vec3f) -> vec3f { return select(select(pow(max(v, vec3f(1e-12)), vec3f(2.2)), 1.0 + (v - 1.0) * 2.2, v >= vec3f(1.0)), vec3f(0.0), v <= vec3f(0.0)); }
+/// Trae adentro un color con algún canal negativo: se aclara lo justo y se oscurece hasta que brille lo mismo
+fn agxInside(c: vec3f, w: vec3f) -> vec3f {
+  let lo = min(c.x, min(c.y, c.z));
+  if (lo >= 0.0) { return c; }
+  let hi = max(c.x, max(c.y, c.z));
+  let y = dot(c, w);
+  let was = 2.0 * y - lo;
+  let now = was - lo;
+  return (c - lo) * select(1.0, was / now, now > was && now > 0.0);
+}
+fn agx(c: vec3f) -> vec3f {
+  let w = vec3f(dot(c, vec3f(0.6274, 0.3293, 0.0433)), dot(c, vec3f(0.0691, 0.9195, 0.0113)), dot(c, vec3f(0.0164, 0.088, 0.8956)));
+  let x = agxStop(vec3f(dot(w, vec3f(0.856627153, 0.095121241, 0.048251606)), dot(w, vec3f(0.137318973, 0.761241991, 0.101439036)), dot(w, vec3f(0.111898213, 0.076799419, 0.811302368))));
+  let p = exp2(16.5 * x);
+  var f = agxFilm(x);
+  let ph = max(p.x, max(p.y, p.z));
+  let pl = min(p.x, min(p.y, p.z));
+  let fh = max(f.x, max(f.y, f.z));
+  let fl = min(f.x, min(f.y, f.z));
+  if (ph - pl > 1e-6 * ph && fh - fl > 1e-9) {
+    // El tono es dónde cae el canal de en medio entre los otros dos: la curva lo corre, y aquí se queda a cuatro décimas de camino
+    let a = (p - pl) / (ph - pl);
+    f = fl + mix(a, (f - fl) / (fh - fl), 0.4) * (fh - fl);
+  }
+  let o = agxInside(vec3f(dot(f, vec3f(1.127100582, -0.110606643, -0.016493939)), dot(f, vec3f(-0.141329763, 1.157823702, -0.016493939)), dot(f, vec3f(-0.141329763, -0.110606643, 1.251936407))), vec3f(0.2627, 0.678, 0.0593));
+  return saturate(agxInside(vec3f(dot(o, vec3f(1.6605, -0.5876, -0.0728)), dot(o, vec3f(-0.1246, 1.1329, -0.0083)), dot(o, vec3f(-0.0182, -0.1006, 1.1187))), vec3f(0.2126, 0.7152, 0.0722)));
+}
 fn hill(v: vec3f) -> vec3f { return (v * (v + 0.0245786) - 0.000090537) / (v * (0.983729 * v + 0.432951) + 0.238081); }
 /// Lo oscuro va perdiendo color, como en una película
 fn toneOf(c0: vec3f) -> vec3f {
@@ -124,13 +153,7 @@ fn curveOf(c0: vec3f) -> vec3f {
     c = l + mix(L.saturation, 1.0, L.vivid * pure(c)) * (c - l);
   }
   c += L.lift;
-  if (L.tone == 0u) {
-    let w = vec3f(dot(c, vec3f(0.6274, 0.3293, 0.0433)), dot(c, vec3f(0.0691, 0.9195, 0.0113)), dot(c, vec3f(0.0164, 0.088, 0.8956)));
-    let k = agxCurve(vec3f(dot(w, vec3f(0.856627153, 0.095121241, 0.048251606)), dot(w, vec3f(0.137318973, 0.761241991, 0.101439036)), dot(w, vec3f(0.111898213, 0.076799419, 0.811302368))));
-    let o = pow22(vec3f(dot(k, vec3f(1.127100582, -0.110606643, -0.016493939)), dot(k, vec3f(-0.141329763, 1.157823702, -0.016493939)), dot(k, vec3f(-0.141329763, -0.110606643, 1.251936407))));
-    c = vec3f(dot(o, vec3f(1.6605, -0.5876, -0.0728)), dot(o, vec3f(-0.1246, 1.1329, -0.0083)), dot(o, vec3f(-0.0182, -0.1006, 1.1187)));
-    return saturate(c);
-  }
+  if (L.tone == 0u) { return agx(c); }
   if (L.contrast != 1.0) { c = select(vec3f(0.0), 0.18 * pow(max(c, vec3f(1e-12)) / 0.18, vec3f(L.contrast)), c > vec3f(0.0)); }
   if (L.tone == 1u) {
     let x = min(c.x, min(c.y, c.z));

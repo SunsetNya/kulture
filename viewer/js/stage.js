@@ -2,19 +2,37 @@
 // gráfica queda libre para los renders de las IAs.
 
 import * as THREE from "three"
-import { OrbitControls } from "three/addons/controls/OrbitControls.js"
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js"
 import { $, bus, calm } from "./dom.js"
+import { axes, Hands } from "./hands.js"
 
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1) // Z arriba, como el motor
 
 const canvas = $("canvas")
-// La curva AgX de three con el mismo acabado que el render (AGX_CONTRAST de src/render/tone.ts): contraste 1.25
-// alrededor del gris medio
+// La curva AgX entera, la misma que el render (src/render/tone.ts): la de three se salta el tono de los colores puros y los deja apagados
 {
-  const chunk = THREE.ShaderChunk.tonemapping_pars_fragment, start = chunk.indexOf("vec3 AgXToneMapping(")
-  THREE.ShaderChunk.tonemapping_pars_fragment = chunk.slice(0, start) +
-    chunk.slice(start).replace("color = clamp( color, 0.0, 1.0 );", "color = clamp( 0.606061 + ( color - 0.606061 ) * 1.25, 0.0, 1.0 );")
+  const chunk = THREE.ShaderChunk.tonemapping_pars_fragment, start = chunk.indexOf("vec3 AgXToneMapping("), open = chunk.indexOf("{", start)
+  let end = open + 1
+  for (let deep = 1; deep; end++) deep += chunk[end] === "{" ? 1 : chunk[end] === "}" ? -1 : 0
+  THREE.ShaderChunk.tonemapping_pars_fragment = `${chunk.slice(0, start)}
+vec3 agxInside( vec3 c, vec3 w ) {
+  float lo = min( c.r, min( c.g, c.b ) );
+  if ( lo >= 0.0 ) return c;
+  float was = 2.0 * dot( c, w ) - lo, now = was - lo;
+  return ( c - lo ) * ( now > was && now > 0.0 ? was / now : 1.0 );
+}
+vec3 AgXToneMapping( vec3 color ) {
+  color *= toneMappingExposure;
+  vec3 w = vec3( dot( color, vec3( 0.6274, 0.3293, 0.0433 ) ), dot( color, vec3( 0.0691, 0.9195, 0.0113 ) ), dot( color, vec3( 0.0164, 0.088, 0.8956 ) ) );
+  vec3 x = vec3( dot( w, vec3( 0.856627153, 0.095121241, 0.048251606 ) ), dot( w, vec3( 0.137318973, 0.761241991, 0.101439036 ) ), dot( w, vec3( 0.111898213, 0.076799419, 0.811302368 ) ) );
+  x = clamp( 0.60606061 + log2( max( x, 1e-10 ) / 0.18 ) / 16.5 * 1.2, 0.0, 1.0 );
+  vec3 p = exp2( 16.5 * x ), k = mix( vec3( 0.71519829 ), vec3( -0.56567561 ), vec3( lessThan( x, vec3( 0.60606061 ) ) ) ), t = 2.4 * ( x - 0.60606061 ) / k;
+  vec3 f = pow( max( k * t / pow( 1.0 + pow( max( t, 0.0 ), vec3( 1.5 ) ), vec3( 0.66666667 ) ) + 0.48943709, 0.0 ), vec3( 2.4 ) );
+  float ph = max( p.r, max( p.g, p.b ) ), pl = min( p.r, min( p.g, p.b ) ), fh = max( f.r, max( f.g, f.b ) ), fl = min( f.r, min( f.g, f.b ) );
+  if ( ph - pl > 1e-6 * ph && fh - fl > 1e-9 ) f = fl + mix( ( p - pl ) / ( ph - pl ), ( f - fl ) / ( fh - fl ), 0.4 ) * ( fh - fl );
+  vec3 o = agxInside( vec3( dot( f, vec3( 1.127100582, -0.110606643, -0.016493939 ) ), dot( f, vec3( -0.141329763, 1.157823702, -0.016493939 ) ), dot( f, vec3( -0.141329763, -0.110606643, 1.251936407 ) ) ), vec3( 0.2627, 0.678, 0.0593 ) );
+  return clamp( agxInside( vec3( dot( o, vec3( 1.6605, -0.5876, -0.0728 ) ), dot( o, vec3( -0.1246, 1.1329, -0.0083 ) ), dot( o, vec3( -0.0182, -0.1006, 1.1187 ) ) ), vec3( 0.2126, 0.7152, 0.0722 ) ), 0.0, 1.0 );
+}${chunk.slice(end)}`
 }
 export const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: "high-performance" })
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
@@ -35,10 +53,8 @@ camera.position.set(2.6, -4.2, 2.4)
 /** Capa de lo que se dibuja encima del modelo (huesos, medidas): el suelo no la refleja. */
 export const OVERLAY = 1
 camera.layers.enable(OVERLAY)
-export const controls = new OrbitControls(camera, canvas)
-controls.target.set(0, 0, 0.5)
-controls.enableDamping = true
-controls.dampingFactor = 0.09
+/** El punto que mira la cámara. */
+const target = new THREE.Vector3(0, 0, 0.5)
 
 /** Aquí va el modelo. */
 export const world = new THREE.Group()
@@ -58,7 +74,7 @@ const rim = new THREE.DirectionalLight(0x9f86ff, 0.85)
 scene.add(key, key.target, fill, fill.target, rim, rim.target)
 
 // ------------------------------------------------------------------ suelo: oscuro y pulido, con una cuadrícula que se pierde a lo lejos
-const ground = new THREE.Group()
+export const ground = new THREE.Group()
 /** Lo que el suelo refleja: la escena vista desde debajo de él. Más pequeña que la pantalla, que sale desenfocada. */
 const mirror = new THREE.WebGLRenderTarget(16, 16, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, samples: 0 })
 mirror.depthTexture = new THREE.DepthTexture(16, 16)
@@ -161,10 +177,23 @@ function drawMirror() {
 /** `fn()` justo antes de cada dibujo, también el de las vistas previas. */
 export const onDraw = (fn) => void ready.push(fn)
 const ready = []
+/** Quien pinta la vista en vez del dibujo rápido (real.js), si puede: entonces devuelve true. */
+let painter = () => false
+export const setPainter = (fn) => void (painter = fn)
 function draw() {
   for (const fn of ready) fn()
+  if (painter()) return
   drawMirror()
   renderer.render(scene, camera)
+}
+/** Lo que se ve ahora, en pequeño: una imagen de `width` puntos de ancho, del centro de la vista. */
+export function thumbnail(width = 480) {
+  draw()
+  const from = renderer.domElement, c = document.createElement("canvas"), k = Math.min(from.width / 16, from.height / 10)
+  c.width = width
+  c.height = Math.round(width / 1.6)
+  c.getContext("2d").drawImage(from, (from.width - 16 * k) / 2, (from.height - 10 * k) / 2, 16 * k, 10 * k, 0, 0, c.width, c.height)
+  return c.toDataURL("image/webp", 0.8)
 }
 
 // ------------------------------------------------------------------ dibujar solo cuando hace falta
@@ -223,7 +252,7 @@ export function snapshot(w, h) {
 // ------------------------------------------------------------------ cámara
 /** Caja de todo lo que se ve. La pone el modelo cada vez que cambia. */
 export const sceneBox = new THREE.Box3()
-const rig = { follow: true, zoom: 1, touched: -1e9, wheel: -1e9, held: false, orbit: 0, sway: 0, turn: null, view: "persp", pinned: null, work: null, through: null, fresh: true }
+const rig = { follow: true, touched: -1e9, orbit: 0, sway: 0, turn: null, view: "persp", pinned: null, work: null, through: null, fresh: true }
 /** Parte de la ventana que dejan libre los paneles, en píxeles. El modelo se centra en ella. */
 export const free = { x: 0, y: 0, w: 1, h: 1 }
 const offset = { x: 0, y: 0 }
@@ -263,9 +292,9 @@ function subject(now) {
 }
 
 const smooth = (t) => (t < 0.5 ? 8 * t ** 4 : 1 - 8 * (1 - t) ** 4) // sale y llega despacio
-function place(target, d, dist) {
-  controls.target.copy(target)
-  camera.position.copy(target).addScaledVector(d, dist)
+function place(at, d, dist) {
+  target.copy(at)
+  camera.position.copy(at).addScaledVector(d, dist)
 }
 
 function moveCamera(now, dt) {
@@ -279,7 +308,7 @@ function moveCamera(now, dt) {
   }
   camera.setViewOffset(canvas.clientWidth, canvas.clientHeight, -offset.x, -offset.y, canvas.clientWidth, canvas.clientHeight)
 
-  dir.copy(camera.position).sub(controls.target)
+  dir.copy(camera.position).sub(target)
   let dist = dir.length() || 1
   dir.divideScalar(dist)
   const box = subject(now), has = !box.isEmpty()
@@ -290,44 +319,47 @@ function moveCamera(now, dt) {
     dir.copy(from)
     if (s > 1e-4) dir.multiplyScalar(Math.sin((1 - k) * angle) / s).addScaledVector(to, Math.sin(k * angle) / s).normalize()
     else dir.lerp(to, k).normalize()
-    const goal = has ? fit(box, dir) * rig.zoom : fromDist
+    const goal = has ? fit(box, dir) : fromDist
     if (has) box.getCenter(toGoal)
     else toGoal.copy(fromTarget)
     place(corner.lerpVectors(fromTarget, toGoal, k), dir, Math.exp(Math.log(fromDist) * (1 - k) + Math.log(goal) * k))
     if (t >= 1) rig.turn = null
     moving = true
-  } else if ((rig.follow || rig.pinned || rig.fresh) && !rig.through && has && !rig.held) {
+  } else if ((rig.follow || rig.pinned || rig.fresh) && !rig.through && has) {
     const goal = fit(box, dir)
     if (rig.fresh) {
       // Lo primero que se ve de un modelo ya sale encuadrado (también si no se sigue a nadie), con un último paso hacia él
       rig.fresh = false
-      rig.zoom = rig.follow ? rig.zoom : 1
-      box.getCenter(controls.target)
-      place(controls.target, dir, (dist = goal * rig.zoom * (calm.matches || !rig.follow ? 1 : 1.14)))
+      box.getCenter(target)
+      place(target, dir, (dist = goal * (calm.matches || !rig.follow ? 1 : 1.14)))
     }
-    // La rueda acerca o aleja sin dejar de seguir: se recuerda cuánto
-    if (now - rig.wheel < 260) rig.zoom = Math.min(6, Math.max(0.08, dist / goal))
-    else {
-      box.getCenter(toGoal)
-      const k = calm.matches ? 1 : 1 - Math.exp(-dt / 0.42), aim = goal * rig.zoom
-      const left = controls.target.distanceTo(toGoal) / aim + Math.abs(Math.log(dist / aim))
-      controls.target.lerp(toGoal, k)
-      dist = Math.exp(Math.log(dist) + Math.log(aim / dist) * k)
-      // Vaivén lento mientras alguien trabaja: enseña el volumen sin perder de vista el frente. Se para solo
-      const busy = rig.follow && !rig.pinned && rig.view === "persp" && rig.work && now < rig.work.until + 4000 && now - rig.touched > 5000 && !calm.matches
-      if (busy) rig.sway += dt
-      const spin = busy ? SWAY.speed * Math.cos((rig.sway * SWAY.speed) / SWAY.angle) : 0
-      rig.orbit += (spin - rig.orbit) * (1 - Math.exp(-dt / 1.1))
-      // Se para del todo solo al terminar: al arrancar, en una pantalla de 165 Hz cada paso es minúsculo
-      if (!busy && Math.abs(rig.orbit) < 1e-3) rig.orbit = 0
-      else dir.applyAxisAngle(Z, rig.orbit * dt)
-      place(controls.target, dir, dist)
-      moving = moving || left > 2e-4 || rig.orbit !== 0 || !!(rig.work && now < rig.work.until)
-    }
+    box.getCenter(toGoal)
+    const aim = goal, left = target.distanceTo(toGoal) / aim + Math.abs(Math.log(dist / aim))
+    // Lo último, menos de medio punto de la pantalla, de una vez: si no, la vista no acaba de pararse nunca
+    const k = calm.matches || left < 6e-4 ? 1 : 1 - Math.exp(-dt / 0.42)
+    target.lerp(toGoal, k)
+    dist = Math.exp(Math.log(dist) + Math.log(aim / dist) * k)
+    // Vaivén lento mientras alguien trabaja: enseña el volumen sin perder de vista el frente. Se para solo
+    const busy = rig.follow && !rig.steady && !rig.pinned && rig.view === "persp" && rig.work && now < rig.work.until + 4000 && now - rig.touched > 5000 && !calm.matches
+    if (busy) rig.sway += dt
+    const spin = busy ? SWAY.speed * Math.cos((rig.sway * SWAY.speed) / SWAY.angle) : 0
+    rig.orbit += (spin - rig.orbit) * (1 - Math.exp(-dt / 1.1))
+    // Se para del todo solo al terminar: al arrancar, en una pantalla de 165 Hz cada paso es minúsculo
+    if (!busy && Math.abs(rig.orbit) < 1e-3) rig.orbit = 0
+    else dir.applyAxisAngle(Z, rig.orbit * dt)
+    place(target, dir, dist)
+    moving = moving || left > 2e-4 || rig.orbit !== 0 || !!(rig.work && now < rig.work.until)
   }
-  camera.near = Math.max(1e-4, dist / 300)
-  camera.far = dist * 60 + 50
-  return controls.update() || moving
+  moving = byHand(dt) || moving
+  dist = camera.position.distanceTo(target) || 1
+  // De cerca, lo del fondo se tiene que seguir viendo
+  const far = has ? camera.position.distanceTo(sceneBox.getCenter(corner)) + 3 * sceneBox.getSize(middle).length() : 0
+  camera.near = Math.max(1e-4, dist / 150)
+  camera.far = Math.max(dist * 60 + 50, far)
+  camera.updateProjectionMatrix()
+  camera.lookAt(target)
+  camera.updateMatrixWorld()
+  return moving
 }
 
 /** Pone la cámara en una de las vistas con nombre, girando alrededor del modelo. */
@@ -335,14 +367,13 @@ export function setView(name) {
   rig.through = null
   camera.fov = FOV
   rig.view = name
-  rig.zoom = 1
   rig.orbit = rig.sway = 0
   turnTo(new THREE.Vector3(...DIRS[name]).normalize())
   bus.emit("view", name)
 }
 function turnTo(to) {
-  const from = camera.position.clone().sub(controls.target), fromDist = from.length() || 1
-  rig.turn = { from: from.divideScalar(fromDist), to, fromTarget: controls.target.clone(), fromDist, t0: performance.now(), ms: calm.matches ? 1 : 760 }
+  const from = camera.position.clone().sub(target), fromDist = from.length() || 1
+  rig.turn = { from: from.divideScalar(fromDist), to, fromTarget: target.clone(), fromDist, t0: performance.now(), ms: calm.matches ? 1 : 760 }
   wake()
 }
 
@@ -357,36 +388,39 @@ export function lookThrough(rec, aspect) {
   rig.turn = null
   rig.through = rec.id
   rig.view = "camera"
-  controls.target.copy(eye).addScaledVector(ahead, reach)
+  target.copy(eye).addScaledVector(ahead, reach)
   camera.position.copy(eye)
-  if (flat) camera.position.copy(controls.target).addScaledVector(ahead, -flat * far)
+  if (flat) camera.position.copy(target).addScaledVector(ahead, -flat * far)
   bus.emit("view", "camera")
   wake()
 }
 
 export function setFollow(on) {
   rig.follow = on
+  rig.touched = performance.now()
   if (on) {
-    rig.zoom = 1
-    rig.pinned = null
+      rig.pinned = null
     if (rig.through) setView("persp")
   }
   bus.emit("follow", on)
   wake()
 }
 export const following = () => rig.follow
+/** Sin el vaivén de mientras trabajan. */
+export const steady = (yes) => void (rig.steady = yes)
+/** Desde dónde se mira y cuánto se ve, como lo pide el motor. `shift`: cuánto se aparta el centro, en píxeles de la ventana. */
+export const gaze = () => ({ eye: camera.position.toArray(), aim: target.toArray(), tan: Math.tan((camera.fov * Math.PI) / 360), shift: [offset.x, offset.y] })
 export const currentView = () => rig.view
 
 /** Encuadra una pieza hasta que se suelte (null). */
-export function pin(box) {
+export function pin(box, margin = 0.07) {
   if (rig.through) {
     rig.through = null
     camera.fov = FOV
     rig.view = ""
     bus.emit("view", "")
   }
-  rig.pinned = box && !box.isEmpty() ? box.clone().expandByScalar(box.getSize(corner).length() * 0.22) : null
-  rig.zoom = 1
+  rig.pinned = box && !box.isEmpty() ? box.clone().expandByScalar(box.getSize(corner).length() * margin) : null
   wake()
 }
 
@@ -404,45 +438,191 @@ export function newSubject() {
   rig.fresh = true
   rig.orbit = rig.sway = 0
   camera.fov = FOV
-  camera.position.copy(controls.target).add(dir.set(...DIRS.persp))
+  camera.position.copy(target).add(dir.set(...DIRS.persp))
   bus.emit("view", (rig.view = "persp"))
   wake()
 }
 
 // ------------------------------------------------------------------ manos de la persona
-let targetBefore = null
-controls.addEventListener("start", () => {
-  rig.held = true
-  rig.turn = null
+// Un botón gira, el otro desplaza y la rueda acerca, siempre respecto a lo que hay bajo el ratón. Las letras vuelan por la escena.
+const hands = new Hands(), ray = new THREE.Raycaster(), spot = new THREE.Vector2()
+/** Qué punto del modelo hay bajo el ratón, o null. Lo pone el modelo, que es quien sabe lo que hay. */
+let probe = () => null
+export const setProbe = (fn) => void (probe = fn)
+const diagonal = () => (sceneBox.isEmpty() ? 1 : Math.max(1e-3, sceneBox.getSize(corner).length()))
+
+/** El punto que se señala: del modelo, del suelo o, si no hay nada, a la distancia de la escena, para no quedarse parado en el vacío. */
+function under(x, y) {
+  const hit = probe(x, y)
+  if (hit) return hit
+  camera.updateMatrixWorld()
+  ray.setFromCamera(spot.set((x / canvas.clientWidth) * 2 - 1, 1 - (y / canvas.clientHeight) * 2), camera)
+  const { origin: o, direction: d } = ray.ray, size = diagonal(), floor = (ground.position.z - o.z) / d.z
+  if (o.z > ground.position.z && floor > 0 && floor < size * 2.5) return ray.ray.at(floor, new THREE.Vector3())
+  camera.getWorldDirection(dir)
+  const depth = Math.max(sceneBox.isEmpty() ? 0 : sceneBox.getCenter(corner).sub(o).dot(dir), size * 0.25, sceneBox.isEmpty() ? o.distanceTo(target) : 0)
+  return ray.ray.at(depth / Math.max(0.2, d.dot(dir)), new THREE.Vector3())
+}
+/** Alrededor de qué se gira: del modelo, si se ve entero; de cerca, de lo que se ha agarrado. */
+function pivotAt(x, y) {
+  const whole = rig.pinned ?? sceneBox
+  if (!whole.isEmpty()) {
+    camera.getWorldDirection(dir).negate()
+    if (camera.position.distanceTo(whole.getCenter(toGoal)) > fit(whole, dir) * 0.8) return toGoal.clone()
+  }
+  return under(x, y)
+}
+
+/** Desde que la persona toca la vista, la vista es suya: nadie se la mueve hasta que lo pida. */
+function take(turning = false) {
+  // Lo que se estaba girando solo se queda donde esté
+  rig.turn = rig.pinned = null
   rig.orbit = rig.sway = 0
-  rig.touched = performance.now()
-  targetBefore = controls.target.clone()
+  if (rig.follow && !sceneBox.isEmpty()) {
+    rig.follow = false
+    bus.emit("follow", false)
+  }
+  if (rig.through || (turning && rig.view !== "persp" && rig.view)) {
+    rig.through = null
+    bus.emit("view", (rig.view = ""))
+  }
   $("hint").classList.add("is-gone")
   wake()
-})
-controls.addEventListener("end", () => {
-  rig.held = false
-  rig.touched = performance.now()
-  // Girar y acercarse no quitan el seguimiento; desplazar la vista, sí: la persona quiere mirar otro sitio
-  if (targetBefore && controls.target.distanceTo(targetBefore) > camera.position.distanceTo(controls.target) * 0.004) {
-    rig.pinned = null
-    if (rig.follow) {
-      rig.follow = false
-      bus.emit("follow", false)
-    }
-  } else if (rig.through) {
-    rig.through = null
-    rig.view = ""
-    bus.emit("view", "")
+}
+/** Se mide desde aquí lo que venga después: cuánto se desplaza la vista y cuánto se acerca. */
+function grab(at) {
+  hands.eye = camera.position.toArray()
+  hands.look = target.toArray()
+  hands.closest = diagonal() * 2e-4
+  hands.farthest = Math.max(diagonal() * 14, 1)
+  hands.reach(at.toArray())
+  camera.position.fromArray(hands.eye)
+  target.fromArray(hands.look)
+}
+function byHand(dt) {
+  if (rig.turn) hands.stop()
+  hands.eye = camera.position.toArray()
+  hands.look = target.toArray()
+  const go = keys.size ? flight(dt) : ((hands.fly = [0, 0, 0]), (flown = 0), false), more = hands.step(dt, calm.matches)
+  if (more || go) {
+    camera.position.fromArray(hands.eye)
+    target.fromArray(hands.look)
   }
-  if (rig.view !== "persp" && rig.view !== "camera") bus.emit("view", (rig.view = ""))
+  return more || go
+}
+
+const RAD = 0.0052 // radianes por píxel: media ventana es media vuelta
+const pointers = new Map()
+let drag = null
+/** El lienzo ocupa la ventana entera. `offsetX` no: con la pantalla ampliada puede venir en otra medida. */
+const at = (e) => [e.clientX, e.clientY]
+canvas.addEventListener("pointerdown", (e) => {
+  if (e.pointerType === "mouse" && pointers.size) return
+  pointers.set(e.pointerId, at(e))
+  canvas.setPointerCapture(e.pointerId)
+  // Con dos dedos se acerca y se desplaza; con uno, o con el botón principal, se gira
+  drag = { from: at(e), last: at(e), slide: pointers.size > 1 || e.button > 0 || e.shiftKey, on: false, gap: 0 }
+})
+canvas.addEventListener("pointermove", (e) => {
+  if (!drag || !pointers.has(e.pointerId)) return
+  pointers.set(e.pointerId, at(e))
+  const all = [...pointers.values()], now = [0, 1].map((k) => all.reduce((s, p) => s + p[k], 0) / all.length)
+  if (all.length > 1 && !drag.gap) Object.assign(drag, { gap: Math.hypot(all[0][0] - all[1][0], all[0][1] - all[1][1]), last: now, from: now, on: false, slide: true })
+  if (!drag.on) {
+    // Un temblor al pulsar no es arrastrar
+    if (all.length < 2 && Math.hypot(now[0] - drag.from[0], now[1] - drag.from[1]) < 4) return
+    drag.on = true
+    drag.point = drag.slide ? under(...drag.from) : pivotAt(...drag.from)
+    take(!drag.slide)
+    grab(drag.point)
+    canvas.classList.add("is-held")
+  }
+  const dx = now[0] - drag.last[0], dy = now[1] - drag.last[1]
+  drag.last = now
+  if (keys.size) hands.turn(-dx * RAD * 0.7, -dy * RAD * 0.7, null)
+  else if (!drag.slide) hands.turn(-dx * RAD, -dy * RAD, drag.point.toArray())
+  else {
+    // Lo que se ha agarrado va pegado al ratón
+    const { ahead, right, up: high } = axes(camera.position.toArray(), target.toArray()), depth = drag.point.clone().sub(camera.position).dot(corner.fromArray(ahead)), k = (2 * Math.max(hands.closest, depth) * Math.tan((camera.fov * Math.PI) / 360)) / canvas.clientHeight
+    hands.slide(right.map((v, i) => (high[i] * dy - v * dx) * k))
+    if (all.length > 1) {
+      const gap = Math.hypot(all[0][0] - all[1][0], all[0][1] - all[1][1])
+      hands.zoom(Math.log(drag.gap / Math.max(1, gap)), drag.point.toArray())
+      drag.gap = Math.max(1, gap)
+    }
+  }
   wake()
 })
-controls.addEventListener("change", () => wake())
-canvas.addEventListener("wheel", () => {
-  rig.wheel = rig.touched = performance.now()
-  wake(300)
-}, { passive: true })
+for (const type of ["pointerup", "pointercancel"]) canvas.addEventListener(type, (e) => {
+  pointers.delete(e.pointerId)
+  drag = null
+  canvas.classList.remove("is-held")
+  // Al levantar un dedo de dos, el otro sigue
+  for (const p of pointers.values()) drag = { from: p, last: p, slide: false, on: false, gap: 0 }
+})
+canvas.addEventListener("contextmenu", (e) => e.preventDefault())
+// El botón del centro no abre el desplazamiento automático del navegador
+canvas.addEventListener("mousedown", (e) => e.button === 1 && e.preventDefault())
+
+const wheel = { at: null, x: 0, y: 0, time: -1e9 }
+canvas.addEventListener("wheel", (e) => {
+  e.preventDefault()
+  const now = performance.now(), [x, y] = at(e)
+  // Mientras no se mueva el ratón, se sigue yendo al mismo sitio
+  if (now - wheel.time > 450 || Math.hypot(x - wheel.x, y - wheel.y) > 6) {
+    Object.assign(wheel, { at: under(x, y), x, y })
+    take()
+    grab(wheel.at)
+  }
+  wheel.time = now
+  // Un paso de rueda acerca una quinta parte. Pellizcar en el panel táctil llega como rueda con Ctrl, en pasos muy pequeños
+  const by = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 100 : 1) * (e.ctrlKey ? 0.011 : 0.0023)
+  hands.zoom(Math.max(-0.5, Math.min(0.5, by)), wheel.at.toArray())
+  wake()
+}, { passive: false })
+
+const KEYS = { KeyD: [1, 0, 0], KeyA: [-1, 0, 0], KeyW: [0, 1, 0], KeyS: [0, -1, 0], KeyE: [0, 0, 1], KeyQ: [0, 0, -1] }
+const keys = new Set()
+let flown = 0, fast = false
+/** Cuanto más tiempo se pulsa, más deprisa; y según el tamaño de lo que hay y lo cerca que se está. */
+function flight(dt) {
+  flown += dt
+  const pace = (0.35 * Math.min(diagonal(), camera.position.distanceTo(target)) + 0.05 * diagonal()) * Math.min(4, 1 + flown * 0.9) * (fast ? 3 : 1)
+  hands.fly = [0, 1, 2].map((i) => [...keys].reduce((s, k) => s + KEYS[k][i], 0) * pace)
+  return true
+}
+const writing = (el) => el.matches?.("input:not([type=range], [type=checkbox]), textarea, select")
+addEventListener("keydown", (e) => {
+  fast = e.shiftKey
+  // Por el sitio de la tecla y no por su letra: vale en cualquier teclado
+  if (!KEYS[e.code] || e.ctrlKey || e.metaKey || e.altKey || writing(e.target) || document.querySelector("dialog[open]")) return
+  e.preventDefault()
+  if (!keys.size) take()
+  keys.add(e.code)
+  wake()
+})
+addEventListener("keyup", (e) => {
+  fast = e.shiftKey
+  keys.delete(e.code)
+  wake()
+})
+addEventListener("blur", () => keys.clear())
+
+/** Lleva la vista a una pieza, o a la parte de ella que se ha señalado si ya la llena. `box`: su caja. */
+export function goNear(box, x, y) {
+  const hit = probe(x, y), gap = hit ? camera.position.distanceTo(hit) : 0
+  camera.getWorldDirection(dir).negate()
+  take()
+  camera.fov = FOV
+  if (hit && fit(box, dir) > gap * 0.75) pin(new THREE.Box3().setFromCenterAndSize(hit, corner.setScalar(gap * 0.12)), 0)
+  else pin(box)
+}
+/** Todo a la vista, sin cambiar desde dónde se mira. */
+export function goWhole() {
+  rig.pinned = rig.through = null
+  camera.fov = FOV
+  turnTo(camera.getWorldDirection(new THREE.Vector3()).negate())
+}
 
 // ------------------------------------------------------------------ tamaño y suelo
 /** Los paneles dicen qué hueco dejan. */

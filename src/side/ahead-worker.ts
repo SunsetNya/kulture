@@ -38,8 +38,11 @@ class Few extends Map<string, Obj> {
   readonly puts: string[] = []
   readonly born: string[] = []
   readonly tied = new Set<string>()
-  constructor(from: ReadonlyMap<string, Obj>) {
+  /** No hay ninguna fuerza entre lo que falta: no hace falta verlo para saberlo. */
+  readonly calm: boolean
+  constructor(from: ReadonlyMap<string, Obj>, calm: boolean) {
     super()
+    this.calm = calm
     for (const [id, o] of from) super.set(id, o)
   }
   private look(): never {
@@ -71,7 +74,7 @@ class Few extends Map<string, Obj> {
   }
 }
 
-function work({ id, op, p, given, ids, agent, from, whole }: Errand, { now, objects: some, materials, scene }: Scene): { answer: Answer; objs?: Map<string, Obj> } {
+function work({ id, op, p, given, ids, agent, from, whole, windy }: Errand, { now, objects: some, materials, scene }: Scene): { answer: Answer; objs?: Map<string, Obj> } {
   if (from) {
     const base = made.get(from)
     if (!base) return { answer: { id, orphan: true } }
@@ -79,7 +82,7 @@ function work({ id, op, p, given, ids, agent, from, whole }: Errand, { now, obje
     some.set(ids[0], { ...base, ...now } as Obj)
   }
   const objects = some as Map<string, Obj>, tx = new Tx({ objects, materials, scene }, agent)
-  if (!whole) tx.objects = new Few(objects) as unknown as Tx["objects"]
+  if (!whole) tx.objects = new Few(objects, !windy) as unknown as Tx["objects"]
   try {
     const def = getOp(op), { answer, objs } = errand(tx, def, p, given, ids)
     made.delete(from)

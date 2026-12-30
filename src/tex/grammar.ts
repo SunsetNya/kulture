@@ -3,14 +3,16 @@
 // correcto: primero con la tabla de sinónimos (lo que una IA trae de otros programas) y después por parecido.
 // La misma tabla FIELDS valida y genera la ayuda, así que no se pueden desincronizar.
 
+import { DEEP, RECKON_HELP, Unread, readReckoning } from "./reckon.ts"
 import { KultureError, suggest } from "../core/errors.ts"
 import { normalizeColor } from "../core/schema.ts"
 import { FORMATS, READABLE } from "../io/image.ts"
 import { CHANNELS } from "./photo.ts"
 import { footageEnd, frameFile } from "./footage.ts"
-import { findPhoto, mapFile } from "./photos.ts"
+import { findPhoto, mapFile, sewnTiles } from "./photos.ts"
+import { UDIM } from "./udim.ts"
 import { REEL_FPS, findReel, isVideo, loadShown } from "./reel.ts"
-import { type Layer, type LayerSet, type Mask, type Footage, type Photo, type PhotoMaps, type Pieces, MASK_WORDS, MASK_KEYS, MASK_MOD_KEYS, SYNONYMS, AUTO_SIZES, LAYER_EXTRAS } from "./types.ts"
+import { masksIn, type Layer, type LayerSet, type Mask, type Footage, type Photo, type PhotoMaps, type Pieces, MASK_WORDS, MASK_KEYS, MASK_MOD_KEYS, SYNONYMS, AUTO_SIZES, LAYER_EXTRAS } from "./types.ts"
 
 /** Lo más que lleva un trazo de `spot`: cada punto de la superficie los mira todos. */
 const MOST_POINTS = 64
@@ -135,11 +137,13 @@ export function maskGrammar() {
       '{ region: "cuerno*" } — caras de una región (si el objeto no la tiene, vale 0 y se avisa)',
       '{ faces: { where: "c.z > 0.5" } } — cualquier selección de caras',
       '{ mark: "nieve", breakup: 0.4 } — una marca que trae la malla, con un valor en cada vértice (la nieve de mesh.terrain, el hielo de mesh.ground, o la que haga mesh.mark)',
+      '{ formula: "smoothstep(0.02, 0.01, abs(length(x, y) - 0.1 - 0.01 * a))", with: { a: { noise: { size: 0.03 } } } } — una cuenta: lo que en otro programa serían nodos de matemáticas',
       "{ and: [m1, m2] } = producto · { or: [m1, m2] } = unión · { not: m } = inverso",
     ],
     fields: Object.fromEntries(
       Object.entries(FIELDS).map(([k, f]) => [k, { does: f.desc, params: Object.fromEntries(Object.entries(f.params).map(([n, p]) => [n, `${p.desc}${p.def !== null ? ` Por defecto ${JSON.stringify(p.def)}.` : ""}`])) }]),
     ),
+    formula: RECKON_HELP,
     modifiers: MODS_HELP,
     order: "campo → breakup → coverage o levels → power → invert",
     tip: "Comprueba una máscara en números con ask { what: 'texture', object }: da la cobertura de cada capa.",
@@ -246,6 +250,15 @@ function checkMods(o: Record<string, unknown>, path: string, out: Record<string,
   }
 }
 
+/** Los huecos de la pila de la tarjeta que pide una máscara, y los sitios donde guarda. */
+function roomOf(m: Mask): number {
+  if (typeof m !== "object") return 1
+  const o = m as Record<string, any>
+  if ("formula" in o) { const w = (o.with ?? {}) as Record<string, Mask>, r = readReckoning(o.formula, Object.keys(w)); return Math.max(r.deep, ...r.fields.map((k, i) => r.under[i] + roomOf(w[k]))) }
+  return Math.max(1, ...masksIn(m).map((x, i) => roomOf(x) + (i ? 1 : 0)))
+}
+const slotsOf = (m: Mask): number => { const o = m as Record<string, any>, own = typeof m === "object" && "formula" in o ? readReckoning(o.formula, Object.keys(o.with ?? {})).slots : 0; return own + Math.max(0, ...masksIn(m).map(slotsOf)) }
+
 const MASK_EXAMPLE = { edges: { width: 0.004 }, breakup: 0.6 }
 
 /** Comprueba y normaliza una máscara. */
@@ -321,6 +334,24 @@ export function normalizeMask(v: unknown, path: string): Mask {
     if (!Array.isArray(val) || val.length < 1) fail("bad_mask", `${path}.${kind}`, "se esperaba una lista de máscaras.")
     out[kind] = (val as unknown[]).map((m, i) => normalizeMask(m, `${path}.${kind}[${i}]`))
   } else if (kind === "not") out.not = normalizeMask(val, `${path}.not`)
+  else if (kind === "formula") {
+    const given = o.with ?? {}, example = { formula: "r = length(x, y); smoothstep(0.05, 0.04, r + 0.02 * a)", with: { a: { noise: { size: 0.02 } } } }
+    if (typeof val !== "string") fail("bad_mask", `${path}.formula`, "una cuenta es un texto.", RECKON_HELP.how, example)
+    if (typeof given !== "object" || given === null || Array.isArray(given)) fail("bad_mask", `${path}.with`, "se esperaba { nombre: máscara }.", RECKON_HELP.how, example)
+    const inside = Object.fromEntries(Object.entries(given as Record<string, unknown>).map(([k, m]) => { if (!/^[A-Za-zÀ-ÿ_][\wÀ-ÿ]*$/.test(k)) fail("bad_mask", `${path}.with.${k}`, "ese nombre no se puede usar en una cuenta: letras y números, sin espacios."); return [k, normalizeMask(m, `${path}.with.${k}`)] }))
+    try {
+      const got = readReckoning(val as string, Object.keys(inside)), lost = Object.keys(inside).filter((k) => !got.fields.includes(k))
+      if (lost.length) fail("bad_mask", `${path}.with.${lost[0]}`, "la cuenta no lo usa.")
+      if (roomOf({ formula: val as string, with: inside } as Mask) > DEEP || slotsOf({ formula: val as string, with: inside } as Mask) > 16) fail("bad_mask", `${path}.formula`, "es demasiado larga para hacerla de una vez.", "Pon los campos de `with` al principio de la cuenta (a = campo; …), y las partes de dentro de los paréntesis en líneas suyas.")
+    } catch (e) {
+      if (!(e instanceof Unread)) throw e
+      const text = val as string, from = Math.max(0, e.at - 24)
+      fail("bad_mask", `${path}.formula`, `${e.message}${e.at < text.length ? ` Aquí: «${from ? "…" : ""}${text.slice(from, e.at)}⟨${text.slice(e.at, e.at + 1)}⟩${text.slice(e.at + 1, e.at + 20)}».` : ""}`, e.hint ?? RECKON_HELP.calls, example)
+    }
+    out.formula = val
+    if (Object.keys(inside).length) out.with = inside
+  }
+  if (kind !== "formula" && o.with !== undefined) fail("bad_mask", `${path}.with`, "`with` va con `formula`.", RECKON_HELP.how)
   if (kind !== "facing") for (const k of ["within", "soft"]) if (o[k] !== undefined) fail("bad_mask", `${path}.${k}`, `"${k}" solo vale con facing.`)
   checkMods(o, path, out)
   return out as Mask
@@ -335,7 +366,7 @@ const PHOTO_MAPS: Record<string, keyof PhotoMaps> = {
 const REEL_KEYS = ["fps", "start", "from", "seconds", "loop"]
 const PHOTO_FROM = ["file", "image", "photo", "id", "path", "src", "folder", "texture"]
 const PHOTO_HELP: Record<string, string> = {
-  file: `de dónde sale: un nombre de la biblioteca ("oak_wood_planks"), una imagen de proyectos/ ("fotos/pared.jpg"; vale ${FORMATS}) o una carpeta con sus mapas. En vez de file, los mapas uno a uno: color, normal, roughness (o gloss), metallic, height, ao, opacity, arm`,
+  file: `de dónde sale: un nombre de la biblioteca ("oak_wood_planks"), una imagen de proyectos/ ("fotos/pared.jpg"; vale ${FORMATS}) o una carpeta con sus mapas. Si la superficie va en losetas UDIM (piel.1001.png, piel.1002.png…), "piel.<UDIM>.png". En vez de file, los mapas uno a uno: color, normal, roughness (o gloss), metallic, height, ao, opacity, arm`,
   size: "metros que mide la foto entera: el ancho, o [ancho, alto]. La biblioteca ya trae el suyo. Con project: \"uv\" no hace falta: sin decirla, la imagen llena el cuadrado de las UV de borde a borde, sea apaisada o no; un número la dejaría con su proporción",
   turn: "grados que se gira",
   offset: "[u, v] metros que se corre",
@@ -400,7 +431,7 @@ export function normalizePhoto(v: unknown, path: string, mask = false): Photo & 
   const o = { ...(v as Record<string, unknown>) }
   // Lo que ya está normalizado (al cambiar una capa) vuelve a pasar por aquí
   const done = o.maps && typeof o.maps === "object" ? (o.maps as PhotoMaps) : null
-  let maps: PhotoMaps = done ? { ...done } : {}, name = typeof o.name === "string" ? o.name : undefined, known: [number, number] | undefined
+  let maps: PhotoMaps = done ? { ...done } : {}, name = typeof o.name === "string" ? o.name : undefined, known: [number, number] | undefined, patch: { size: [number, number]; offset: [number, number] } | undefined
   const place = o.place as Photo["place"], kept = done && o.video && typeof o.video === "object" ? (o.video as Footage) : undefined
   for (const k of ["maps", "name", "place", ...(kept ? ["video"] : [])]) delete o[k]
   // Un vídeo se puede dar también como si fuera una foto: { file: "tele/programa.mp4" }
@@ -428,6 +459,7 @@ export function normalizePhoto(v: unknown, path: string, mask = false): Photo & 
     maps = { ...f.maps }
     known = f.size
     name = f.name
+    patch = f.patch
     delete o[k]
     break
   }
@@ -438,7 +470,7 @@ export function normalizePhoto(v: unknown, path: string, mask = false): Photo & 
   for (const [k, val] of Object.entries(o)) {
     const map = PHOTO_MAPS[k.toLowerCase()]
     if (!map || typeof val !== "string") continue
-    ;(maps as Record<string, unknown>)[map] = mapFile(val, `${path}.${k}`)
+    if (UDIM.test(val)) { const { ref, ...own } = sewnTiles(val, `${path}.${k}`, map === "color" ? "color" : "data"); if (patch && JSON.stringify(patch) !== JSON.stringify(own)) fail("bad_params", `${path}.${k}`, "sus losetas no son las mismas que las de los otros mapas.", "Han de llevar los mismos números."); (maps as Record<string, unknown>)[map] = ref; patch = own } else (maps as Record<string, unknown>)[map] = mapFile(val, `${path}.${k}`)
     delete o[k]
   }
   if (!Object.keys(maps).length) fail("bad_params", path, "falta decir qué foto es.", PHOTO_HELP.file, example)
@@ -452,6 +484,8 @@ export function normalizePhoto(v: unknown, path: string, mask = false): Photo & 
     return fail("bad_params", path, `no se puede leer: ${(e as Error).message}`)
   }
   for (const k of ["bump", "dx"]) delete o[k]
+  // Unas losetas van en sus cuadrados de las UV
+  if (patch) { o.project ??= "uv"; o.size ??= patch.size; o.offset ??= patch.offset; o.repeat ??= "clamp" }
   const ratio = data.height / data.width
   // Con UV, sin decir medida, la imagen entera en el cuadrado de 0 a 1: es como se reparte una cara, sea apaisada o no
   let size: [number, number] = o.project === "uv" && o.size === undefined ? [1, 1] : (known ?? [1, ratio])

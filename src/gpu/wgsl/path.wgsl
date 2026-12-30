@@ -161,25 +161,18 @@ fn insidePixel(u: f32) -> f32 {
 /// Con qué número se sacan las muestras de un píxel: el que tiene en la imagen entera, aunque solo se trace un trozo. Así sale el mismo trozo, hasta el grano
 fn pixelAt(x: u32, y: u32) -> u32 { return S.corner + y * S.wide + x + S.seed; }
 /// `sample` elige por dónde del píxel sale: las muestras de un mismo grupo comparten rayo
+/// Esa muestra cae fuera del círculo de un ojo de pez
+var<private> DARK: bool = false;
 fn newPath(x: u32, y: u32, pixel: u32, sample: u32) {
   let j = sample2D(pixel, sample, DIM_PIXEL);
-  let u = (f32(x) + insidePixel(j.x)) / f32(S.width) * 2.0 - 1.0 + S.shift.x;
-  let v = 1.0 - (f32(y) + insidePixel(j.y)) / f32(S.height) * 2.0 + S.shift.y;
+  let size = vec2f(f32(S.width), f32(S.height));
   if (MOTION) { TIME = instantOf(pixel, sample); }
   let c = seatNow(seatTime(pixel, sample));
-  let r = unbentBy(S.bend, vec2f(c.tanX * u, c.tanY * v));
-  let side = c.right * r.x + c.up * r.y;
-  P.ro = c.eye;
-  P.rd = normalize(c.fwd + side);
-  if ((S.flags & F_ORTHO) != 0u) {
-    P.ro = c.eye + side;
-    P.rd = c.fwd;
-  }
-  if ((S.flags & F_ROUND) != 0u) {
-    let across = u * c.tanX * PI;
-    let up = v * c.tanY * PI * 0.5;
-    P.rd = normalize(c.fwd * (cos(up) * cos(across)) + c.right * (cos(up) * sin(across)) + c.up * sin(up));
-  }
+  let glass = glassOf(c);
+  let line = lineOf(glass, vec2f(f32(x) + insidePixel(j.x), f32(y) + insidePixel(j.y)) / size, sideOf(glass, (vec2f(f32(x), f32(y)) + 0.5) / size));
+  P.ro = line.o;
+  P.rd = line.d;
+  DARK = !line.lit;
   if ((S.flags & F_TEXELS) != 0u) {
     let o = S.texels + (y * S.width + x) * 12u;
     let n = vec3f(F(o + 3u), F(o + 4u), F(o + 5u));
@@ -197,9 +190,14 @@ fn newPath(x: u32, y: u32, pixel: u32, sample: u32) {
     // Lente con tamaño: todos los rayos del píxel se cruzan en el plano de enfoque
     let l = sample2D(pixel ^ 0x2f6e2b1u, sample, DIM_PIXEL);
     let d = lensPoint(l) * S.lensR;
-    let focus = c.eye + P.rd * (S.focusD / dot(P.rd, c.fwd));
-    P.ro = c.eye + c.right * d.x + c.up * d.y;
+    let focus = P.ro + P.rd * (S.focusD / dot(P.rd, c.fwd));
+    P.ro += c.right * d.x + c.up * d.y;
     P.rd = normalize(focus - P.ro);
+  }
+  if (DARK) {
+    // Ahí no llega luz: que no dé con nada
+    P.ro = vec3f(1e6, 1e6, 1e6);
+    P.rd = normalize(vec3f(1.0, 1.0, 1.0));
   }
   P.fresh = true;
   P.thr = vec3f(1.0);
@@ -655,6 +653,7 @@ fn land(pixel: u32, sample: u32, fresh: bool) -> bool {
   var thin = false;
   var obj = NONE;
   var pose = 0u;
+  var lengthwise = vec3f(0.0);
   var own0 = NONE; // la ranura de su material
   FOOT = (P.travelled + tHit) * S.pixelAngle + S.pixelWidth;
   if (onFloor) {
@@ -707,6 +706,9 @@ fn land(pixel: u32, sample: u32, fresh: bool) -> bool {
     let v0 = face.v0;
     let e1 = face.e1;
     let e2 = face.e2;
+    // Si es pelo: por dónde va la hebra, que es el lado largo del triángulo
+    let e3 = e2 - e1;
+    lengthwise = select(select(e2, e3, dot(e3, e3) > dot(e2, e2)), select(e1, e3, dot(e3, e3) > dot(e1, e1)), dot(e1, e1) > dot(e2, e2));
     let w = at.w;
     p = at.p;
     g = at.g;
@@ -858,7 +860,11 @@ fn land(pixel: u32, sample: u32, fresh: bool) -> bool {
     s.x[X_COATROUGH] = max(s.x[X_COATROUGH], 0.32);
   }
   var t1 = tangentOf(n);
-  if (s.ext && s.aniso > 0.0) {
+  let strand = s.ext && s.grain > 3.5 && s.aniso > 0.0;
+  if (strand) {
+    let c = cross(lengthwise, n);
+    if (dot(c, c) > 1e-24) { t1 = normalize(c); }
+  } else if (s.ext && s.aniso > 0.0) {
     // Reflejo alargado: el eje y del marco sigue a la hebra (un eje del objeto, o en círculo alrededor de su Z)
     var keep = false;
     if (obj != NONE && P.specChain) {
@@ -883,7 +889,14 @@ fn land(pixel: u32, sample: u32, fresh: bool) -> bool {
   }
   let t2 = cross(n, t1);
   let lw = vec3f(dot(wo, t1), dot(wo, t2), dot(wo, n));
+  let wide = s.aniso;
+  if (strand) { s.aniso = 0.0; }
   var b = prepareBsdf(s, abs(lw.z));
+  if (strand) {
+    b.strand = wide;
+    b.off = clamp(2.0 * sample1D(pixel ^ 0x3c6ef372u, sample, DIM_HASH + 60u + P.depth) - 1.0, -0.9999, 0.9999);
+    LOCK = strandOf(b, lw);
+  }
 
   if (!P.covered) {
     P.covered = true;
@@ -1072,6 +1085,13 @@ fn vote(d: f32) {
 /// Suma en él la muestra que acaba de terminar. `first`: el rayo con el que salió
 fn count(s: u32, first: vec3f) {
   SUM.shots++;
+  if (DARK && (S.flags & F_FISH) != 0u) {
+    // Negro, o nada si la imagen es transparente
+    P.cov = select(1.0, 0.0, (S.flags & F_SHEER) != 0u);
+    P.rad = vec3f(0.0);
+    P.lit = vec3f(0.0);
+    P.open = vec3f(0.0);
+  }
   // Con aire por medio puede llegar luz de una muestra que no tapa nada: cuenta igual
   if (P.cov > 0.0 || (PICKY && P.cov < 0.0) || (HAZE && maxc(P.rad) > 0.0)) {
     SUM.alpha += P.cov;

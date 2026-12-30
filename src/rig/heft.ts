@@ -5,6 +5,7 @@
 // Cada paso se corrigen las posiciones y de ellas salen las velocidades (Müller y otros, «Detailed Rigid Body Simulation with Extended Position Based
 // Dynamics», 2020): aguanta músculos muy tiesos sin explotar, y un cuerpo entero son microsegundos.
 
+import { AIR_WEIGHT, type Field } from "../core/force.ts"
 import { type Mat4, type Vec3, m4, v3 } from "../math/vec.ts"
 import { type Bone, type Pose, type Quat, QI, evalPose, qbetween, qconj, qfromAxes, qmul, qnorm, qrot } from "./rig.ts"
 import type { Limits } from "./limits.ts"
@@ -30,6 +31,8 @@ export type Heft = {
   /** m/s²; cero si la animación ya cuenta con el peso. */
   readonly gravity?: number
   readonly around?: Around | undefined
+  /** Las fuerzas de la escena que nota (core/force.ts). */
+  readonly field?: Field | null
   readonly rub?: number
   /** Que un brazo no atraviese el pecho ni una pierna la otra. */
   readonly solid?: boolean
@@ -145,6 +148,20 @@ export class Weighty {
   step(now: Moment, dt: number): Frame {
     const { how, part } = this, h = dt / SUB, { limits, around, blows = [] } = how, g = how.gravity ?? 0, rub = how.rub ?? 0.7, joints = part.flatMap((p, k) => (p.up >= 0 && !p.held ? [k] : [])), burden = joints.map((k) => this.burden(k)), frozen = this.last.pose === now.pose && same(this.last.world, now.world)
     // Las parejas que en este fotograma podrían llegar a tocarse
+    const { field } = how
+    if (field) {
+      field.at(this.t)
+      part.forEach((p, k) => {
+        if (p.held) return
+        const [x, y, z] = this.X[k], a = [0, 0, 0], u = [0, 0, 0]
+        if (field.pulls) field.pull(x, y, z, a)
+        // El aire da en lo que asoma: su largo por su grueso
+        if (field.airy) { field.air(x, y, z, u); for (let e = 0; e < 3; e++) u[e] -= this.V[k][e]; const q = 0.5 * AIR_WEIGHT * 1.1 * p.long * 2 * p.thick * p.w * Math.hypot(u[0], u[1], u[2]), s = q / (1 + q * dt); for (let e = 0; e < 3; e++) a[e] += u[e] * s }
+        const thick = field.thicks ? Math.exp(-field.thick(x, y, z) * dt) : 1
+        this.V[k] = v3.scale(v3.add(this.V[k], v3.scale(a as unknown as Vec3, dt)), thick)
+        if (thick < 1) this.W[k] = v3.scale(this.W[k], thick)
+      })
+    }
     const close = how.solid ? this.pairs.filter(([a, b, room]) => v3.dist(this.X[a], this.X[b]) < 0.5 * (part[a].long + part[b].long) * 1.3 + room + 1.5 * dt * v3.dist(this.V[a], this.V[b])) : []
     for (let s = 1; s <= SUB; s++) {
       const u = s / SUB, t = this.t + h, to = frozen ? this.goal : this.placed({ pose: between(this.last.pose, now.pose, u), world: mixed(this.last.world, now.world, u) }), goal = this.goal, x0 = this.X.slice(), q0 = this.Q.slice()

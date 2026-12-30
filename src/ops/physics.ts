@@ -8,6 +8,7 @@ import { KultureError } from "../core/errors.ts"
 import { type Obj, type State, descendants, evaluatedMesh, isShown, worldBox, worldMatrix } from "../core/doc.ts"
 import { FOREVER, type Move, isRiding, rigid as turnOnly } from "../core/motion.ts"
 import { memo } from "../core/memo.ts"
+import { Field, type Placeds, forcesFor } from "../core/force.ts"
 import { stateAtTime, timeLength } from "../core/time.ts"
 import { liveTools } from "../core/live.ts"
 import type { PolyMesh } from "../mesh/mesh.ts"
@@ -160,6 +161,17 @@ function stage({ near, ground, reach, side, zone }: Around, o: { room: number; f
   return { w, names, ground, floor, reach }
 }
 
+/** Las fuerzas de la escena que nota cada cosa, cada lista hecha una vez. */
+function fieldsOf(state: State, start: number, seconds: number): (id: string) => Field | null {
+  const known = new Map<string, Field | null>()
+  return (id) => {
+    const of = forcesFor(state, id, start, seconds), key = of ? JSON.stringify(of) : ""
+    let f = known.get(key)
+    if (f === undefined) known.set(key, (f = of && new Field(of)))
+    return f
+  }
+}
+
 /** En qué se apoya un cuerpo. El suelo sin objeto solo se nombra si no hay nada más. */
 function restsOn(st: Stage, i: number): string[] {
   const list = [...new Set(st.w.supports(i))].map((j) => st.names[j]).filter((n) => n !== undefined)
@@ -167,7 +179,7 @@ function restsOn(st: Stage, i: number): string[] {
 }
 
 /** Unas piezas que se dejan caer hasta que se apoyan, sin empujarlas ni grabarlas. Todo de lo que depende, y nada más. */
-type Fall = { around: Around; bodies: (Solid & { id: string; density: number })[]; seconds: number; friction: number; bounce: number }
+type Fall = { around: Around; bodies: (Solid & { id: string; density: number; forces: Placeds | null })[]; seconds: number; friction: number; bounce: number }
 type Landed = {
   /** Por cada pieza: el movimiento que la lleva a su sitio, en qué se apoya, y si ha acabado más abajo de donde cayó. */
   moves: Mat4[]
@@ -183,7 +195,7 @@ type Landed = {
 /** La caída de `object.drop` cuando solo importa cómo queda. La misma no se calcula dos veces (core/memo.ts). */
 const land = (fall: Fall): Landed => memo("caida", fall, () => {
   const { bodies, seconds } = fall, cache = new Map<string, Shape>(), shapes = bodies.map((b) => shaped(b, b.id, cache)), st = stage(fall.around, { room: bodies.length, friction: fall.friction, bounce: fall.bounce, film: false }), { w } = st, first = w.n
-  bodies.forEach((b, k) => { st.names[w.add({ shape: shapes[k], at: m4.point(b.frame, shapes[k].center), q: turnOf(b.frame), v: [0, 0, 0], w: [0, 0, 0], density: b.density })] = b.id })
+  bodies.forEach((b, k) => { st.names[w.add({ shape: shapes[k], at: m4.point(b.frame, shapes[k].center), q: turnOf(b.frame), v: [0, 0, 0], w: [0, 0, 0], density: b.density, field: b.forces && new Field(b.forces) })] = b.id })
   // Lo que asoma por debajo del suelo de la escena, sube
   const all = bodies.map((_, k) => first + k)
   for (const i of all) w.X[i * 3 + 2] += Math.max(0, st.ground - w.boxOf(i)[2])
@@ -340,7 +352,7 @@ defineOp({
     for (const o of roots) for (const x of solids(at, o)) zone = boxUnion(zone, worldBox(at.state, x))
     // Lo de casi siempre: solo importa cómo queda
     if (!film && !p.push && !p.spin && !p.bounce && !p.joints?.length && !smash) {
-      const bodies = roots.map((o) => ({ ...solid(at, o), id: o.id, density: heavy(o.id, ways) })), end = land({ around: surroundings(at, { moving, against: p.against, zone }), bodies, seconds: p.seconds, friction: p.friction, bounce: p.bounce })
+      const bodies = roots.map((o) => ({ ...solid(at, o), id: o.id, density: heavy(o.id, ways), forces: forcesFor(at.state, o.id, start, p.seconds) })), end = land({ around: surroundings(at, { moving, against: p.against, zone }), bodies, seconds: p.seconds, friction: p.friction, bounce: p.bounce })
       const pieces = roots.map((o, k) => {
         carry(tx, o, end.moves[k])
         return { id: o.id, on: end.on[k], tilt: tiltOf(m4.mul(end.moves[k], bodies[k].frame)) }
@@ -357,10 +369,10 @@ defineOp({
     const going = film ? goers(tx.state, apart, start, p.seconds, around).filter((g) => !p.against || family(at, p.against.map((id: string) => at.obj(id))).has(g.id)) : [], bones = new Map<number, string>()
     const st = stage(surroundings(at, { moving: new Set([...apart, ...going.map((g) => g.id)]), against: p.against, zone }), { room: bodies.length + going.length + (smash ? smash.ids.length * Math.ceil(2.5 * (smash.p.pieces ?? BREAKS[smash.p.like].pieces) + 20) : 0), friction: p.friction, bounce: p.bounce, film }), { w } = st
     for (const g of going) { const i = w.addDriven(g.shape, g.path); st.names[i] = g.id; if (g.bone !== undefined) bones.set(i, g.bone) }
-    const first = w.n
+    const first = w.n, felt = fieldsOf(tx.state, start, p.seconds)
     for (const b of bodies) {
       const had = film ? speedAt(tx, b, start) : null, push = pushOf(b.root.id, ways), spin = v3.scale(spinOf(b.root.id, ways), Math.PI / 180)
-      st.names[w.add({ shape: b.shape, at: m4.point(b.frame, b.shape.center), q: b.q, v: had ? v3.add(had.v, push) : push, w: had ? v3.add(had.w, spin) : spin, density: heavy(b.root.id, ways) })] = b.root.id
+      st.names[w.add({ shape: b.shape, at: m4.point(b.frame, b.shape.center), q: b.q, v: had ? v3.add(had.v, push) : push, w: had ? v3.add(had.w, spin) : spin, density: heavy(b.root.id, ways), field: felt(b.root.id) })] = b.root.id
     }
     // Lo que asoma por debajo del suelo de la escena, sube
     const all = bodies.map((_, k) => first + k), ties = link(w, at.state, p.joints, bodies.map((b, k) => ({ root: b.root, body: first + k })), st.names, bones)
@@ -381,7 +393,7 @@ defineOp({
           const shape = shapeLater().shapeOf([{ mesh: s.mesh, world: m4.mul(m4.invert(b.frame), W0) }])
           if (!shape) continue
           // El golpe los abre: más a los que están cerca
-          const c = m4.point(m4.mul(M, b.frame), shape.center), away = v3.sub(c, blow), l = v3.len(away), burst = (0.35 * speed) / (1 + (3 * l) / b.shape.radius), body = w.add({ shape, at: c, q: Q, v: v3.add(v3.add(V, v3.cross(spin, v3.sub(c, X))), l > 1e-9 ? v3.scale(away, burst / l) : [0, 0, 0]), w: spin, density: heavy(b.root.id, ways) })
+          const c = m4.point(m4.mul(M, b.frame), shape.center), away = v3.sub(c, blow), l = v3.len(away), burst = (0.35 * speed) / (1 + (3 * l) / b.shape.radius), body = w.add({ shape, at: c, q: Q, v: v3.add(v3.add(V, v3.cross(spin, v3.sub(c, X))), l > 1e-9 ? v3.scale(away, burst / l) : [0, 0, 0]), w: spin, density: heavy(b.root.id, ways), field: felt(b.root.id) })
           bits.push({ body, mesh: s.mesh, shape })
           rec?.begin(body)
         }
@@ -541,7 +553,8 @@ defineOp({
     const spread = Math.cbrt((3 * bulk) / (Math.PI * 0.6)), wide = Math.max(spread, tallest)
     const area: Box = p.into ? { min: [...hbox!.min], max: [hbox!.max[0], hbox!.max[1], height + tallest] } : { min: [center[0] - wide, center[1] - wide, center[2]], max: [center[0] + wide, center[1] + wide, center[2] + (stack ? pieces.reduce((s, b) => s + b.shape.radius * 2, 0) : spread + tallest)] }
     const st = stage(surroundings(view, { moving: p.keep ? new Set() : family(tx, roots), zone: area }), { room: count, friction: p.friction, bounce: p.bounce, film }), { w } = st, first = w.n
-    for (const b of pieces) w.remove(w.add({ shape: b.shape, at: [center[0], center[1], area.max[2]], q: b.q }))
+    const felt = fieldsOf(tx.state, start, p.seconds + 2 * count)
+    for (const b of pieces) w.remove(w.add({ shape: b.shape, at: [center[0], center[1], area.max[2]], q: b.q, field: felt(b.root.id) }))
     // Para verlas caer se echan de una en una y desde más arriba, como de una mano
     const rec = film ? new Recorder(w) : null, above = film ? Math.max(1.5 * tallest, 0.12) : 0, since = new Map<number, number>()
     const throwIn = (i: number, at: Vec3, q: Quat): void => {

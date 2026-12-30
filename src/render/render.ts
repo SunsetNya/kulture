@@ -11,8 +11,9 @@ import { warmUpDenoiser } from "../gpu/denoise.ts"
 import { warmUp } from "../gpu/tracer.ts"
 import { GpuReel } from "../gpu/temporal.ts"
 import { cpuBackend, defaultThreads } from "./cpu.ts"
-import { type Negative, createFilm, denoise, develop, negative } from "./post.ts"
+import { type Negative, createFilm, denoise, develop, lightFilm, negative } from "./post.ts"
 import { type Behind, EDGE, FIRST, VEIL, enough, nextRound } from "./clean.ts"
+import { strange } from "./lens.ts"
 import { STILL } from "./types.ts"
 import type { Backend, Clean, Lamp, PackedScene, Picture, Film, RenderOptions, RenderOutcome, RenderProgress, Renderer, Reel, DevelopSettings, ImageStats } from "./types.ts"
 
@@ -157,7 +158,7 @@ export function createRenderer(cfg: { threads?: number; onProgress?: (p: RenderP
       seconds: { total: t.total || (performance.now() - t.start) / 1000, prepare: t.prepare, trace: t.trace, denoise: t.denoise, encode },
       raysPerSecond: t.trace > 0 ? ((job.spread?.mean ?? samples) * job.film.width * job.film.height) / t.trace : 0,
       ...(job.spread && job.opts.noise! > STILL ? { spread: { mean: job.spread.mean, clean: job.spread.clean } } : {}), ...(job.opts.raw ? { rgba: img.rgba } : {}),
-      stats: img.stats, objects: objectBoxes(job.scene, job.film), png, warnings: job.warnings, ...(job.error ? { error: job.error } : {}),
+      stats: img.stats, objects: job.film.slim ? [] : objectBoxes(job.scene, job.film), png, warnings: job.warnings, ...(job.error ? { error: job.error } : {}),
     }
   }
 
@@ -358,7 +359,7 @@ export function createRenderer(cfg: { threads?: number; onProgress?: (p: RenderP
     start(scene, opts) {
       if (current) halt(current)
       const id = `r${++counter}`
-      const job = fresh(id, scene, opts, createFilm(scene.width, scene.height, true, scene.camera.lensR > 0, !!scene.parts, !!scene.adapts, !!scene.picky))
+      const job = fresh(id, scene, opts, createFilm(scene.width, scene.height, true, strange(scene.camera), !!scene.parts, !!scene.adapts, !!scene.picky))
       jobs.set(id, job)
       // Las películas ocupan decenas de megas: solo se conservan las de los últimos trabajos
       for (const k of jobs.keys()) if (jobs.size > 3 && k !== id && jobs.get(k) !== lastDone) jobs.delete(k)
@@ -368,7 +369,7 @@ export function createRenderer(cfg: { threads?: number; onProgress?: (p: RenderP
     },
     async frame(scene, opts) {
       while (current) await running.catch(() => {})
-      const { width, height } = scene, blurred = scene.camera.lensR > 0, film = spare?.width === width && spare.height === height && !!spare.bg === blurred && !!spare.parts === !!scene.parts && !!spare.ended === !!scene.adapts && !!spare.seen === !!scene.picky ? spare : createFilm(width, height, true, blurred, !!scene.parts, !!scene.adapts, !!scene.picky)
+      const { width, height } = scene, blurred = strange(scene.camera), film = spare?.width === width && spare.height === height && !!spare.bg === blurred && !!spare.parts === !!scene.parts && !!spare.ended === !!scene.adapts && !!spare.seen === !!scene.picky && !!spare.slim === !!opts.slim ? spare : opts.slim ? lightFilm(width, height, blurred) : createFilm(width, height, true, blurred, !!scene.parts, !!scene.adapts, !!scene.picky)
       // Lo que trae la tarjeta lo escribe entero; los hilos suman
       if (film === spare && !opts.thin) wipe(film)
       spare = film
@@ -393,6 +394,9 @@ export function createRenderer(cfg: { threads?: number; onProgress?: (p: RenderP
     },
     halt() {
       if (current?.bare) halt(current)
+    },
+    forget() {
+      if (!current) spare = null
     },
     async needsTrees({ device, threads }) {
       if (device === "cpu" || threads !== undefined || cfg.threads !== undefined) return true

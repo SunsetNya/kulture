@@ -21,7 +21,7 @@ const MOST = 9000
 const CARD = "video.json"
 export const isVideo = (ref: string): boolean => VIDEO.test(ref)
 
-type Reel = Pick<Footage, "frames" | "first" | "count"> & { fps?: number; file?: string; name: string }
+export type Reel = Pick<Footage, "frames" | "first" | "count"> & { fps?: number; file?: string; name: string }
 
 /** Los fotogramas de una carpeta: la serie de imágenes numeradas más larga. */
 function seriesIn(folder: string, ref: string, path: string): Pick<Footage, "frames" | "first" | "count"> {

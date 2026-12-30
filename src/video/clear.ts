@@ -28,3 +28,15 @@ export function onBoard(px: ArrayLike<number>, width: number, height: number): U
     }
   return out
 }
+
+let light: { line: Float32Array; back: Uint8Array } | null = null
+/** Lo pone, ahí mismo, encima de otra imagen (RGB, de su medida), y queda opaco. Se mezcla la luz y no los números: así un canto a medias o una sombra salen como en una foto. */
+export function onto(px: Pixels, behind: Uint8Array): void {
+  const { line, back } = (light ??= { line: Float32Array.from({ length: 256 }, (_, v) => (v <= 10.31475 ? v / 3294.6 : ((v / 255 + 0.055) / 1.055) ** 2.4)), back: Uint8Array.from({ length: 16385 }, (_, i) => { const x = i / 16384; return 255 * (x <= 0.0031308 ? 12.92 * x : 1.055 * x ** (1 / 2.4) - 0.055) + 0.5 }) })
+  for (let i = 0, o = 0; i < px.length; i += 4, o += 3) {
+    const a = px[i + 3] / 255
+    if (a >= 1) continue
+    for (let c = 0; c < 3; c++) px[i + c] = a <= 0 ? behind[o + c] : back[Math.round(16384 * (line[px[i + c]] * a + line[behind[o + c]] * (1 - a)))]
+    px[i + 3] = 255
+  }
+}

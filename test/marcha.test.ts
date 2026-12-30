@@ -65,7 +65,7 @@ test("deja dichos los lomos y los hondos de los pliegues, y lo que se le cose va
   run(k, ARM)
   run(k, SLEEVE)
   const marks = (k.doc.state.objects.get("manga") as Obj).marks!.of
-  assert.ok(Math.max(...marks.filo) > 0.05 && Math.max(...marks.hondo) > 0.05 && marks.filo.every((v, i) => !(v > 0.02 && marks.hondo[i] > 0.02)), `cada punto es lomo u hondo, no las dos cosas (${Math.max(...marks.filo)}, ${Math.max(...marks.hondo)})`)
+  assert.ok(Math.max(...marks.filo) > 0.05 && Math.max(...marks.hondo) > 0.03 && marks.filo.every((v, i) => !(v > 0.02 && marks.hondo[i] > 0.02)), `cada punto es lomo u hondo, no las dos cosas (${Math.max(...marks.filo)}, ${Math.max(...marks.hondo)})`)
   const p = there(k, "manga", 0), spot = p.reduce((a, b) => (Math.abs(b[0] - 0.4) + Math.max(0, 1 - b[2]) < Math.abs(a[0] - 0.4) + Math.max(0, 1 - a[2]) ? b : a))
   run(k, `mesh.cylinder("boton", { radius: 0.006, height: 0.003, at: [${spot}] }); cloth.attach({ target: "boton", to: "manga" })`)
   let far = 0

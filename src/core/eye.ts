@@ -17,6 +17,10 @@ export type Eye = {
   ortho: boolean
   /** Lo que la lente dobla las rectas (`bent`). Sin nada, una lente perfecta. */
   bend?: Bend
+  /** Un ojo de pez: `tanX` y `tanY` son entonces ángulos, en radianes. `cut`: hasta cuál llega su círculo; 0, llena la imagen. */
+  fish?: { cut: number }
+  /** Lo que se corre la lente sin girar la cámara, en medias anchuras y medias alturas. */
+  shift?: readonly [number, number]
 }
 /** Los dos números con los que una lente dobla las rectas: lo que debería caer a q del centro (en focales) cae a q · (1 + k1·q² + k2·q⁴). k1 negativo, barril: las de acción y los ojos de pez. */
 export type Bend = readonly [k1: number, k2: number]
@@ -48,13 +52,27 @@ export function portrayed(state: State): Obj[] {
   return [...state.objects.values()].filter((o) => o.volume && isShown(state, o))
 }
 
+/** Lo que abarca un ojo de pez, en ángulos: de esquina a esquina, o su círculo en el lado menor. */
+function fishHalf({ degrees, circle }: { degrees: number; circle: boolean }, aspect: number): { tanX: number; tanY: number; fish: { cut: number } } {
+  const half = (degrees * Math.PI) / 360, k = half / (circle ? Math.min(aspect, 1) : Math.hypot(aspect, 1))
+  return { tanX: k * aspect, tanY: k, fish: { cut: circle ? half : 0 } }
+}
+/** Hacia dónde queda una cámara con las verticales rectas: a nivel, y cuánto sube la lente (la tangente) para seguir mirando a lo mismo. Casi a plomo no se puede: se queda como está. */
+export function leveled({ right, up, forward }: { right: Vec3; up: Vec3; forward: Vec3 }): { right: Vec3; up: Vec3; forward: Vec3; rise: number } {
+  const flat = Math.hypot(forward[0], forward[1])
+  if (flat < 0.4) return { right, up, forward, rise: 0 }
+  const f: Vec3 = [forward[0] / flat, forward[1] / flat, 0]
+  return { right: [f[1], -f[0], 0], up: [0, 0, 1], forward: f, rise: forward[2] / flat }
+}
+
 /** La mirada de una cámara de la escena para una imagen de esa proporción (ancho / alto). */
 export function eyeOf(state: State, o: Obj, aspect: number): Eye {
   const w = worldMatrix(state, o), c = o.camera!
-  return {
-    eye: [w[12], w[13], w[14]], right: v3.norm([w[0], w[1], w[2]]), up: v3.norm([w[4], w[5], w[6]]), forward: v3.norm([-w[8], -w[9], -w[10]]),
-    ...(c.ortho ? orthoHalf(c.ortho, aspect) : lensTangents(c.lens, aspect)), ortho: !!c.ortho, ...(c.bend && !c.ortho ? { bend: c.bend } : {}),
-  }
+  const axes = { right: v3.norm([w[0], w[1], w[2]]), up: v3.norm([w[4], w[5], w[6]]), forward: v3.norm([-w[8], -w[9], -w[10]]) }, eye: Vec3 = [w[12], w[13], w[14]]
+  if (c.fisheye && !c.ortho) return { eye, ...axes, ...fishHalf(c.fisheye, aspect), ortho: false }
+  const half = c.ortho ? orthoHalf(c.ortho, aspect) : lensTangents(c.lens, aspect), { rise, ...level } = c.upright && !c.ortho ? leveled(axes) : { ...axes, rise: 0 }
+  const across = c.shift?.[0] ?? 0, high = c.shift?.[1] ?? 0, shift = [(2 * across) / Math.min(1, aspect), 2 * high * Math.max(1, aspect) + rise / half.tanY] as const
+  return { eye, ...level, ...half, ortho: !!c.ortho, ...(c.bend && !c.ortho ? { bend: c.bend } : {}), ...(shift[0] || shift[1] ? { shift } : {}) }
 }
 
 /** La mirada de quien está en un sitio y mira a otro, sin que haya una cámara en la escena. */
@@ -65,11 +83,19 @@ export function eyeAt(eye: Vec3, aim: Vec3, lens: number, aspect: number): Eye {
 
 /** Un punto del mundo en la imagen, de 0 a 1 desde la esquina de arriba a la izquierda, y a qué distancia por delante del ojo está. */
 export function onImage(e: Eye, p: Vec3): [number, number, number] {
+  const [sx, sy] = e.shift ?? [0, 0]
+  if (e.fish) {
+    const d = v3.sub(p, e.eye), z = v3.dot(d, e.forward), a = v3.dot(d, e.right), b = v3.dot(d, e.up), r = Math.hypot(a, b), k = r < 1e-12 ? 0 : Math.atan2(r, z) / r
+    // Por detrás también ve: la distancia es la de verdad, y no la que hay hacia delante
+    return [0.5 + (a * k) / (2 * e.tanX), 0.5 - (b * k) / (2 * e.tanY), v3.len(d)]
+  }
   const d = v3.sub(p, e.eye), z = v3.dot(d, e.forward), k = e.ortho ? 1 : z, a = v3.dot(d, e.right) / k, b = v3.dot(d, e.up) / k, m = bent(e.bend, a * a + b * b)
-  return [0.5 + (a * m) / (2 * e.tanX), 0.5 - (b * m) / (2 * e.tanY), z]
+  return [0.5 + (a * m) / (2 * e.tanX) - sx / 2, 0.5 - (b * m) / (2 * e.tanY) + sy / 2, z]
 }
 /** El punto del mundo que está a esa distancia por delante del ojo y cae en ese sitio de la imagen (0 a 1). */
 export function fromImage(e: Eye, x: number, y: number, z: number): Vec3 {
-  const u = (x - 0.5) * 2 * e.tanX, v = (0.5 - y) * 2 * e.tanY, k = (e.ortho ? 1 : z) * unbent(e.bend, u * u + v * v), a = u * k, b = v * k
+  const u = ((x - 0.5) * 2 + (e.shift?.[0] ?? 0)) * e.tanX, v = ((0.5 - y) * 2 + (e.shift?.[1] ?? 0)) * e.tanY
+  if (e.fish) { const r = Math.hypot(u, v), s = r < 1e-9 ? 1 : Math.sin(r) / r; return [0, 1, 2].map((i) => e.eye[i] + z * (e.forward[i] * Math.cos(r) + (e.right[i] * u + e.up[i] * v) * s)) as Vec3 }
+  const k = (e.ortho ? 1 : z) * unbent(e.bend, u * u + v * v), a = u * k, b = v * k
   return [0, 1, 2].map((i) => e.eye[i] + e.forward[i] * z + e.right[i] * a + e.up[i] * b) as Vec3
 }

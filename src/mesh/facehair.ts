@@ -42,7 +42,7 @@ export type Attached = { readonly mesh: PolyMesh; readonly posed: (P: Placed) =>
 const attached = (P0: Placed, sides: number, make: (P: Placed) => { hairs: Hair[]; names: string[] }): Attached => { const { hairs, names } = make(P0); return { mesh: skinOf(hairs, sides, (i) => names[i]), posed: (P) => points(make(P).hairs, sides) } }
 
 /** Pestañas de los dos ojos. `long`: la más larga, en metros; `liner`: lo gruesa que es la raya; `wing`: lo que sale por fuera. */
-export function lashes(h: Head, P0: Placed, o: { long: number; count: number; liner: number; wing: number }): Attached {
+export function lashes(h: Head, P0: Placed, o: { long: number; count: number; liner: number; wing: number; thick: number }): Attached {
   return attached(P0, 5, (P) => {
     const hairs: Hair[] = [], names: string[] = [], put = (x: Hair, name: string): void => void (hairs.push(x), names.push(name))
     for (const s of [1, -1] as const) {
@@ -56,15 +56,28 @@ export function lashes(h: Head, P0: Placed, o: { long: number; count: number; li
       for (let i = 0; i < o.count; i++) {
         const u = 0.05 + (0.96 * (i + 0.5 * chance(i + 7))) / o.count, q = h.rim(P, s, true, u), L = o.long * mix(0.42, 1, smooth((u - 0.1) / 0.75)) * mix(0.72, 1, chance(i * 3 + 1)), lean = mix(-0.25, 0.95, u) + 0.16 * (chance(i * 5 + 2) - 0.5)
         const base = go(q.at, [q.out, 0.0001], [q.down, -0.0002]), path = [0, 0.2, 0.45, 0.72, 1].map((t) => go(base, [q.out, L * (0.80 * t - 0.18 * t * t)], [q.down, L * (0.20 * t - 0.78 * t * t)], [q.along, L * lean * (0.35 * t + 0.35 * t * t)]))
-        put({ path, r: [0.00013, 0.00012, 0.0001, 0.00006, 0] }, "pestana")
+        put({ path, r: [1, 0.92, 0.77, 0.46, 0].map((x) => x * o.thick) }, "pestana")
       }
       const low = Math.round(o.count * 0.5)
       for (let i = 0; i < low; i++) {
         const u = 0.3 + (0.66 * (i + 0.5 * chance(i + 31))) / low, q = h.rim(P, s, false, u), L = o.long * 0.34 * mix(0.5, 1, u) * mix(0.7, 1, chance(i * 3 + 9)), base = go(q.at, [q.out, 0.00005], [q.down, 0.0002])
-        put({ path: [0, 0.3, 0.65, 1].map((t) => go(base, [q.out, L * (0.62 * t - 0.12 * t * t)], [q.down, -L * (0.15 * t + 0.62 * t * t)], [q.along, L * mix(-0.1, 0.7, u) * t])), r: [0.00008, 0.00007, 0.00005, 0] }, "pestana")
+        put({ path: [0, 0.3, 0.65, 1].map((t) => go(base, [q.out, L * (0.62 * t - 0.12 * t * t)], [q.down, -L * (0.15 * t + 0.62 * t * t)], [q.along, L * mix(-0.1, 0.7, u) * t])), r: [0.62, 0.54, 0.38, 0].map((x) => x * o.thick) }, "pestana")
       }
     }
     return { hairs, names }
+  })
+}
+
+/** Lo mojado del ojo: el hilo de lágrima que hay donde el párpado de abajo toca el globo. */
+export function tears(h: Head, P0: Placed, thick: number): Attached {
+  return attached(P0, 6, (P) => {
+    const hairs: Hair[] = ([1, -1] as const).map((s) => {
+      const path: Vec3[] = [], r: number[] = [], n = 30, O: Vec3 = [s * h.ball.at[0], h.ball.at[1], h.ball.at[2]]
+      for (let i = 0; i <= n; i++) { const u = mix(0.1, 0.97, i / n), e = h.rim(P, s, false, u), d = v3.norm(v3.sub(e.at, O)); path.push(v3.add(v3.add(O, v3.scale(d, h.ball.r + thick * 0.35)), v3.scale(e.down, -thick * 0.9))); r.push(thick * Math.sqrt(Math.max(0, Math.sin(Math.PI * (i / n))))) }
+      r[n] = 0
+      return { path, r }
+    })
+    return { hairs, names: ["lagrima", "lagrima"] }
   })
 }
 

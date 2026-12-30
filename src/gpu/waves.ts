@@ -9,13 +9,14 @@ import { LIGHT_STRIDE } from "../render/lights.ts"
 import { KultureError } from "../core/errors.ts"
 import type { Gpu } from "./device.ts"
 import { MOMENTS, type RayGround } from "./rays.ts"
+import { strange } from "../render/lens.ts"
 import { fanOf } from "./reach.ts"
 import type { RemoteBuffer, RemoteDevice, Step } from "./remote.ts"
 import { type Geometry, compile, shaderText } from "./shaders.ts"
 
 /** Qué se apunta de más: las partes de la luz (passes.wgsl) o lo que pone cada grupo de luces (groups.wgsl). */
 type Apart = "passes" | "groups" | null
-const FILES = (near: boolean, parts: Apart) => ["oct", "scene", "sampler", "photo", "texture", "bsdf", "motion", "mesh", near ? "lamps-near" : "lamps", "lights", "face", "rays", "haze", "emitters", "strike", "path", "wave", ...(parts === "passes" ? ["passes", "wave-passes"] : [parts ?? "passes-none", "wave-passes-none"])]
+const FILES = (near: boolean, parts: Apart) => ["oct", "lens", "scene", "sampler", "photo", "texture", "bsdf", "motion", "mesh", near ? "lamps-near" : "lamps", "lights", "face", "rays", "haze", "emitters", "strike", "path", "wave", ...(parts === "passes" ? ["passes", "wave-passes"] : [parts ?? "passes-none", "wave-passes-none"])]
 const source = (near: boolean, parts: Apart = null): string => `enable wgpu_ray_query;\n${shaderText(FILES(near, parts))}`
 /** Luces que caben en el búfer uniforme, por instante (LAMP_SET en lamps-near.wgsl). */
 const LAMPS = 64
@@ -172,7 +173,7 @@ export class Waves {
     if (!names.has(who)) names.set(who, d.next())
     this.name = names.get(who)!
     // Franjas de cuatro en cuatro filas, que es como van los puestos
-    const across = Math.ceil(width / 8) * 32, each = PATH + (reel ? REEL : 0) + (scene.floor || scene.catches ? FLOOR : 0) + (scene.camera.lensR > 0 || scene.motion?.camera ? BACK : 0) + (scene.picky ? SEEN : 0) + (scene.parts ? APART : scene.haze ? AIR : 0)
+    const across = Math.ceil(width / 8) * 32, each = PATH + (reel ? REEL : 0) + (scene.floor || scene.catches ? FLOOR : 0) + (strange(scene.camera) || scene.motion?.camera ? BACK : 0) + (scene.picky ? SEEN : 0) + (scene.parts ? APART : scene.haze ? AIR : 0)
     this.rows = Math.min(Math.ceil(height / 4), Math.max(1, Math.floor(Math.min(SEATS, gpu.maxBuffer / (each * 16)) / across))) * 4
     const n = (this.seats = across * (this.rows / 4)), S = U.STORAGE | U.COPY_DST
     const make = (size: number, usage: number): RemoteBuffer => {

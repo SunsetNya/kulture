@@ -1,6 +1,7 @@
 // El archivo MP4: una pista de vídeo H.264 con la ficha (`moov`) delante de los datos, para que empiece a verse sin
 // haberlo bajado entero.
 
+import { type Around, sphericalXML } from "../render/around.ts"
 import { Bits, packet } from "./bits.ts"
 
 export type Track = {
@@ -15,6 +16,8 @@ export type Track = {
   sound?: Voice | undefined
   /** Las fichas del flujo, si no lo ha hecho el codificador de aquí: la del vídeo y la de la imagen, y otras dos si son dos los que lo han hecho. */
   sets?: readonly Uint8Array[] | undefined
+  /** Si es para gafas: la esfera desenrollada, o dos ojos. */
+  around?: Around | undefined
 }
 
 /** Lo que admite cada nivel: macrobloques por segundo y por fotograma, y kilobits por segundo. */
@@ -172,13 +175,23 @@ export function readMP4(b: Uint8Array): Track | null {
   }
   // Las de un codificador ajeno se guardan tal cual; las de aquí se vuelven a hacer
   const card = inside({ at: stsd.at + 94, to: stsd.to }, "avcC")[0], sets = card && b[card.at + 1] !== 66 ? cardsIn(card.at + 5) : null
+  const own = { at: stsd.at + 94, to: stsd.to }, eyes = inside(own, "st3d")[0], ball = way(own, "sv3d", "proj", "equi"), around: Around | undefined = eyes || ball ? { ...(ball ? { round: d.getUint32(ball.at + 12) ? 180 : 360 } : {}), ...(eyes ? { stereo: { over: b[eyes.at + 4] === 1 } } : {}) } : undefined
   const scale = d.getUint32(head.at + 12), tick = d.getUint32(stts.at + 12), gcd = (x: number, y: number): number => (y ? gcd(y, x % y) : x), g = gcd(scale, tick)
-  return { width: d.getUint16(stsd.at + 40), height: d.getUint16(stsd.at + 42), fps: [scale / g, tick / g], frames, cover: coverOf(b) ?? undefined, ...(sets ? { sets } : {}) }
+  return { width: d.getUint16(stsd.at + 40), height: d.getUint16(stsd.at + 42), fps: [scale / g, tick / g], frames, cover: coverOf(b) ?? undefined, ...(sets ? { sets } : {}), ...(around ? { around } : {}) }
 }
 /** Lo que un trozo del formato mide por dentro, con su etiqueta delante. */
 const tagged = (tag: number, ...parts: Part[]): Uint8Array => { const b = join(parts); return join([[tag, 0x80, 0x80, 0x80, b.length], b]) }
 
 /** Monta el archivo. */
+/** Cómo está puesta la imagen, para el visor de unas gafas (Spherical Video V2): qué ojo es cada mitad, y qué trozo de la esfera hay. */
+const spherical = ({ round, stereo }: Around): Uint8Array[] => [
+  ...(stereo ? [full("st3d", 0, [stereo.over ? 1 : 2])] : []),
+  // Lo que falta de la esfera por cada lado, en partes de 2^32
+  ...(round ? [box("sv3d", full("svhd", 0, "Kulture\0"), box("proj", full("prhd", 0, u32(0, 0, 0)), full("equi", 0, u32(0, 0, ...(round === 180 ? [0x40000000, 0x40000000] : [0, 0])))))] : []),
+]
+/** La señal de los datos de la primera versión, que son los que lee casi todo. */
+const SPHERICAL = Uint8Array.from([0xff, 0xcc, 0x82, 0x63, 0xf8, 0x55, 0x4a, 0x93, 0x88, 0x14, 0x58, 0x7a, 0x02, 0x52, 0x1f, 0xdd])
+
 export function writeMP4(t: Track): Uint8Array {
   const { width, height, frames } = t, n = frames.length, { scale, tick } = clock(t.fps), length = n * tick
   let size = 0, biggest = 0
@@ -195,10 +208,10 @@ export function writeMP4(t: Track): Uint8Array {
   const top = spss.reduce((a, s) => (s[1] > a[1] ? s : a)), level = Math.max(...spss.map((s) => s[3])), listed = (l: readonly Uint8Array[]): Part[] => l.flatMap((c) => [u16(c.length), c])
   // Los perfiles altos dicen además que el color va a la mitad y todo en 8 bits
   const avcC = box("avcC", [1, top[1], top[2], level, 0xff, 0xe0 | spss.length], ...listed(spss), [ppss.length], ...listed(ppss), top[1] >= 100 ? [0xfd, 0xf8, 0xf8, 0] : [])
-  const mean = Math.round((size * 8 * scale) / length)
+  const mean = Math.round((size * 8 * scale) / length), told = t.around ? sphericalXML(t.around) : null
   const avc1 = box(
     "avc1", [0, 0, 0, 0, 0, 0], u16(1), new Uint8Array(16), u16(width, height), u32(0x480000, 0x480000, 0), u16(1), new Uint8Array(32), u16(24, 0xffff),
-    avcC, box("colr", "nclx", u16(1, 1, 1), [0]), box("pasp", u32(1, 1)), box("btrt", u32(biggest, Math.min(0xffffffff, peak * 8), mean)),
+    avcC, box("colr", "nclx", u16(1, 1, 1), [0]), box("pasp", u32(1, 1)), box("btrt", u32(biggest, Math.min(0xffffffff, peak * 8), mean)), ...(t.around ? spherical(t.around) : []),
   )
   const keys: number[] = []
   frames.forEach((f, i) => f.key && keys.push(i + 1))
@@ -264,6 +277,7 @@ export function writeMP4(t: Track): Uint8Array {
           full("hdlr", 0, u32(0), "vide", new Uint8Array(12), "VideoHandler\0"),
           box("minf", full("vmhd", 1, new Uint8Array(8)), box("dinf", full("dref", 0, u32(1), full("url ", 1))), table(at)),
         ),
+        ...(told ? [box("uuid", SPHERICAL, told)] : []),
       ),
       ...heard(at),
       box("udta", full("meta", 0, full("hdlr", 0, u32(0), "mdirappl", new Uint8Array(9)), box("ilst", box("\xa9too", box("data", u32(1, 0), name)), ...(t.cover ? [box("covr", box("data", u32(14, 0), t.cover))] : [])))),

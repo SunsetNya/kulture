@@ -14,6 +14,7 @@ import { NAMES as ACTS, OVER } from "../rig/does.ts"
 import { type Clip, type RigDef, evalPose, qconj, qeuler, qrot, tall } from "../rig/rig.ts"
 import { cleanPose, isRestPose, skinnedBy } from "../rig/bind.ts"
 import { type Body, type Kind, type Manner, armsOut, bodyOf, makeGait } from "../rig/gait.ts"
+import { gallopsAt } from "../rig/paws.ts"
 import { type Gait, SLOW, feetOf, footwork, gaitOf, groundOf, inStep, legLong, measureSoles } from "../rig/plant.ts"
 import { pairs, retarget } from "../rig/retarget.ts"
 import { type Pace, paced, pacedOver } from "../rig/stride.ts"
@@ -40,7 +41,7 @@ const DEG = Math.PI / 180
 const metreOf = (state: State, o: Obj): number => v3.len(m4.dir(worldMatrix(state, o), [0, 0, 1]))
 const KINDS = ["walk", "run", "stand", "turn"] as const
 /** Cómo se llaman si no se dice. */
-const NAMES: { readonly [kind: string]: string } = { walk: "andar", run: "correr", trot: "trotar", stand: "de pie", turn: "en el sitio" }
+const NAMES: { readonly [kind: string]: string } = { walk: "andar", run: "correr", trot: "trotar", gallop: "galopar", stand: "de pie", turn: "en el sitio" }
 
 /** El cuerpo de un personaje, o el error que dice por qué no se le pueden hacer pasos. */
 function bodyFor(o: Rig): Body {
@@ -48,6 +49,8 @@ function bodyFor(o: Rig): Body {
   if (!body) throw new KultureError("unsupported", `No sé qué partes del cuerpo tiene "${o.id}": hacen falta dos o cuatro pies que lleguen al suelo en reposo, cada uno con dos huesos por encima, y una cabeza.`, { hint: `Pies que encuentro: ${feet.join(", ") || "ninguno"}. Si es una persona o un animal, créale el esqueleto con rig.create { template }. Si no, hazle la animación con anim.create, rig.pose y anim.key.` })
   return body
 }
+/** Cómo se llama lo que hace a esa velocidad. A cuatro patas, correr es trotar y, de cierta velocidad para arriba, galopar. */
+const nameFor = (tx: Tx, o: Rig, kind: string, speed?: number): string => { const body = kind === "run" ? bodyFor(o) : null; return NAMES[body?.legs.length === 4 ? (speed !== undefined && gallopsAt(o.rig, body, speed, metreOf(tx.state, o)) ? "gallop" : "trot") : kind] }
 /** Hace unos pasos a la medida del personaje y se los guarda. Velocidades y longitudes, del mundo. */
 function makeClip(tx: Tx, o: Rig, kind: Kind, name: string, { speed, step, ...manner }: Manner = {}, spare = true): { speed: number; step: number; clip: Clip } {
   const body = bodyFor(o), metre = metreOf(tx.state, o), rig: RigDef = { ...o.rig, soles: { ...measureSoles(tx.state, o, body.legs.map((l) => l.end!)), ...o.rig.soles } }
@@ -61,11 +64,11 @@ defineOp({
   name: "anim.gait",
   label: "Hacer pasos",
   summary:
-    "Hace la animación de andar, correr (con cuatro patas, trotar), estar de pie respirando o moverse en el sitio de un personaje, a la medida de su esqueleto, con los pies clavados y sin poner una clave. El carácter se lo dan los números: cansado (speed baja, arms y bounce bajos, lean 12), marcial (arms 1.6, lift 1.5), furtivo (lift 1.6, bounce 0, lean 15). Para que vaya a un sitio, anim.walk la usa sola.",
+    "Hace la animación de andar, correr (con cuatro patas, trotar, y a más velocidad galopar), estar de pie respirando o moverse en el sitio de un personaje, a la medida de su esqueleto, con los pies clavados y sin poner una clave. El carácter se lo dan los números: cansado (speed baja, arms y bounce bajos, lean 12), marcial (arms 1.6, lift 1.5), furtivo (lift 1.6, bounce 0, lean 15). Para que vaya a un sitio, anim.walk la usa sola.",
   params: {
     target: S.ref("Esqueleto."),
     kind: S.enum([...KINDS], "walk anda, run corre (o trota), stand está de pie, turn mueve los pies en el sitio (para girarse).", { default: "walk" }),
-    name: S.str("Nombre de la animación (por defecto andar, correr, trotar, de pie o en el sitio). Si ya la tiene, la sustituye.", { optional: true }),
+    name: S.str("Nombre de la animación (por defecto andar, correr, trotar, galopar, de pie o en el sitio). Si ya la tiene, la sustituye.", { optional: true }),
     speed: S.num("A cuántos m/s anda. Por defecto, lo cómodo para sus piernas.", { optional: true, min: 0.01, max: 50 }),
     step: S.num("Cuántos metros mide cada paso. Por defecto, lo natural a esa velocidad: más corto son pasitos, más largo zancadas.", { optional: true, min: 0.001, max: 50 }),
     bounce: S.num("Cuánto sube y baja el cuerpo (1 lo normal, 0 nada).", { default: 1, min: 0, max: 4 }),
@@ -76,7 +79,7 @@ defineOp({
   },
   examples: [{ target: "esqueleto" }, { target: "esqueleto", kind: "run", speed: 4 }, { target: "esqueleto", name: "cansado", speed: 0.8, arms: 0.4, bounce: 0.6, lean: 12 }],
   run(tx, p) {
-    const o = rigObject(tx, p.target), body = bodyFor(o), four = body.legs.length === 4, moving = p.kind === "walk" || p.kind === "run", name = p.name ?? NAMES[p.kind === "run" && four ? "trot" : p.kind]
+    const o = rigObject(tx, p.target), body = bodyFor(o), moving = p.kind === "walk" || p.kind === "run", name = p.name ?? nameFor(tx, o, p.kind, p.speed)
     if (!moving) for (const k of ["speed", "step"]) if (p[k] !== undefined) throw new KultureError("bad_params", `\`${k}\` es de quien anda o corre: ${p.kind} no avanza.`, { path: k })
     const replaced = !!o.rig.clips[name], { bounce, sway, arms, lift, lean, speed, step } = p, made = makeClip(tx, o, p.kind, name, { bounce, sway, arms, lift, lean, speed, step }, false), g = 9.81 * legLong(o.rig) * metreOf(tx.state, o)
     if (p.kind === "walk" && made.speed ** 2 > 0.6 * g) tx.warnings.push(`A ${r3(made.speed)} m/s, con esas piernas ya se corre: kind: "run".`)
@@ -158,7 +161,7 @@ function wayFor(tx: Tx, id: string, q: Asked, path: string, made: string[]): Way
     const off = (v: number): number => (q.speed === undefined ? 0 : Math.abs(Math.log(q.speed / v))), best = all.reduce<(typeof all)[number] | null>((a, b) => (!a || off(b.v) < off(a.v) ? b : a), null)
     if (best && (off(best.v) < Math.log(1.25) || !body)) name = best.clip
     else {
-      const four = bodyFor(o).legs.length === 4, plain = NAMES[run ? (four ? "trot" : "run") : "walk"]
+      const plain = nameFor(tx, o, run ? "run" : "walk", q.speed)
       name = plain
       for (let n = 2; o.rig.clips[name]; n++) name = `${plain}.${n}`
       makeClip(tx, o, run ? "run" : "walk", name, { speed: q.speed })

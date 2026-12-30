@@ -75,3 +75,8 @@ fn seatNow(time: f32) -> Seat {
     mix(F3(a), F3(b), x.s), mix(F(a + 3u), F(b + 3u), x.s), normalize(mix(F3(a + 4u), F3(b + 4u), x.s)), mix(F(a + 7u), F(b + 7u), x.s),
     normalize(mix(F3(a + 8u), F3(b + 8u), x.s)), normalize(mix(F3(a + 12u), F3(b + 12u), x.s)));
 }
+/// Esa cámara, con lo que hace falta para saber por dónde sale cada rayo (lens.wgsl)
+fn glassOf(c: Seat) -> Glass {
+  let kind = select(select(select(L_NORMAL, L_FLAT, (S.flags & F_ORTHO) != 0u), L_FISH, (S.flags & F_FISH) != 0u), L_SPHERE, (S.flags & F_ROUND) != 0u);
+  return Glass(c.eye, c.tanX, c.right, c.tanY, c.up, kind, c.fwd, S.shift, S.bend, S.gaze, S.piece);
+}

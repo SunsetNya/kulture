@@ -325,7 +325,7 @@ export class RayGround {
   private async bodies(gpu: Gpu, list: { f: Figure; index: number }[], parts: number[], copies: RayGround["copies"]): Promise<void> {
     const before = [parts.length, copies.length]
     // Con todos quietos basta con ponerlos una vez
-    const { device: d } = this, live = list.some(({ f }) => f.soft!.frames > 1), key = list.map(({ f, index }) => `${index}:${idOf(calm(f).corner)}:${f.clear.join("")}:${f.soft!.pose(0).o.skin ? idOf(f.soft!.pose(0).o.skin!.w) : 0}`).join("|") + (live ? " vivo" : "")
+    const { device: d } = this, live = list.some(({ f }) => f.soft!.frames > 1), key = list.map(({ f, index }) => `${index}:${idOf(calm(f).corner)}:${f.clear.join("")}:${f.soft!.pose(0).o.skin ? idOf((skinOf(f.soft!.pose(0).o) ?? f.soft!.pose(0).o.skin!).w) : 0}`).join("|") + (live ? " vivo" : "")
     if (this.flesh && this.flesh.key !== key) this.undress()
     if (!list.length) return
     if (!this.flesh) {

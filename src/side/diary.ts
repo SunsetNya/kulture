@@ -94,7 +94,7 @@ export class Diary {
     this.k = k
     this.waiting = lostWork(k.root)
     // Quien tenga el visor delante también se entera
-    if (this.waiting.length) k.publish({ type: "file", agent: "kulture", label: `Hay trabajo sin guardar de otra sesión: «${this.waiting[0].card.name}»${this.waiting.length > 1 ? ` y ${this.waiting.length - 1} más` : ""}` })
+    if (this.waiting.length) k.publish({ type: "file", agent: "kulture", label: `Sin guardar de antes: «${this.waiting[0].card.name}»${this.waiting.length > 1 ? ` y ${this.waiting.length - 1} más` : ""}` })
     this.beat = setInterval(() => { const now = new Date(); if (this.now) try { utimesSync(join(this.now.dir, "sesion.json"), now, now) } catch {} }, BEAT)
     this.beat.unref()
     setTimeout(() => this.sweep(), 5000).unref()

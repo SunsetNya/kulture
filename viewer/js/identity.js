@@ -48,6 +48,8 @@ export function meet(rec) {
 export const worked = (a, n = 1, time = Date.now()) => void a.pulse?.push({ time, n })
 /** Las que están conectadas ahora, primero la última que ha llegado. */
 export const connected = () => [...agents.values()].filter((a) => a.here).sort((a, b) => b.came - a.came)
+/** La que lleva el trabajo: la última que ha hecho algo. */
+export const leading = () => [...agents.values()].filter((a) => a.ops || a.pulse.length).sort((a, b) => (b.pulse.at(-1)?.time ?? 0) - (a.pulse.at(-1)?.time ?? 0) || b.ops - a.ops)[0]
 /** Se han ido todas: el motor es otro. */
 export function forget() {
   for (const a of agents.values()) bus.emit("gone", a)

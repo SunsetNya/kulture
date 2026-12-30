@@ -4,6 +4,7 @@ import { availableParallelism } from "node:os"
 import type { Worker } from "node:worker_threads"
 import { dismiss, hire } from "../core/threads.ts"
 import { loadRGB, loadYUV, fromNV12, toNV12 } from "./color.ts"
+import type { Around } from "../render/around.ts"
 import { Encoder, type Settings } from "./encoder.ts"
 import { type Voice, levelOf, parameterSets, writeMP4 } from "./mp4.ts"
 import type { Sets } from "./packets.ts"
@@ -24,6 +25,8 @@ export type TapeSettings = Settings & {
   outside?: number
   /** Los primeros fotogramas, si ya estaban hechos de antes: grupos enteros, tal como salieron de aquí. */
   ready?: readonly Coded[]
+  /** Si es para gafas: se apunta en el archivo. */
+  around?: Around | undefined
   /** Se llama con cada fotograma codificado, en orden. */
   onFrame?: (index: number, frame: Coded) => void
 }
@@ -268,7 +271,7 @@ export class Tape {
       await this.windows?.end()
       await this.settled()
       if (!this.next) throw new Error("un vídeo necesita al menos un fotograma")
-      return writeMP4({ width: this.set.width, height: this.set.height, fps: this.set.fps, frames: this.frames as Coded[], cover, sets: this.sets(), ...(sound ? { sound } : {}) })
+      return writeMP4({ width: this.set.width, height: this.set.height, fps: this.set.fps, frames: this.frames as Coded[], cover, sets: this.sets(), around: this.set.around, ...(sound ? { sound } : {}) })
     } finally {
       this.close()
     }

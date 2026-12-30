@@ -1,9 +1,10 @@
 // Las fotos en el disco: encontrarlas por su nombre, saber qué mapa es cada archivo y tenerlas preparadas. En el documento queda
 // la ruta (dentro de proyectos/) y la medida, nunca los píxeles. La que lee un hilo del motor les vale a los demás sin copiarla.
 
+import { UDIM, sewnFile, tilesAt } from "./udim.ts"
 import { createHash } from "node:crypto"
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, statSync, writeFileSync } from "node:fs"
-import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path"
+import { basename, extname, isAbsolute, join, relative, resolve, sep, dirname } from "node:path"
 import { KultureError, suggest } from "../core/errors.ts"
 import { outside, stampWith } from "../core/outside.ts"
 import { FORMATS, READABLE, readImage } from "../io/image.ts"
@@ -141,10 +142,20 @@ export function mapsIn(folder: string): PhotoMaps {
   return maps as PhotoMaps
 }
 
-export type Found = { maps: PhotoMaps; size?: [number, number]; name?: string }
+/** `patch`: qué cuadrados de las UV ocupa, si son losetas (tex/udim.ts). */
+export type Found = { maps: PhotoMaps; size?: [number, number]; name?: string; patch?: { size: [number, number]; offset: [number, number] } }
+/** Unas losetas («piel.<UDIM>.png»), juntas en una imagen de proyectos/importados. */
+export function sewnTiles(ref: string, path: string, as: "color" | "data"): { ref: string; size: [number, number]; offset: [number, number] } {
+  outside()
+  const base = dirs.flatMap((d) => { const at = resolve(d, dirname(ref)), rel = relative(d, at); return rel.startsWith("..") || isAbsolute(rel) ? [] : [at] }).find((at) => tilesAt(join(at, basename(ref))).length)
+  if (!base) throw new KultureError("not_found", `No hay ninguna loseta de "${ref}".`, { path, hint: "<UDIM> está en el sitio de los números: piel.<UDIM>.png son piel.1001.png, piel.1002.png…" })
+  const { name, ...patch } = sewnFile(join(base, basename(ref)), join(dirs[0], "importados"), as)
+  return { ref: `importados/${name}`, ...patch }
+}
 
 /** Busca una foto por nombre de la biblioteca, por archivo o por carpeta de mapas. */
 export function findPhoto(ref: string, path = "photo"): Found {
+  if (UDIM.test(ref)) { const { ref: file, ...patch } = sewnTiles(ref, path, "color"); return { maps: { color: file }, patch } }
   const inLibrary = /^[\w.-]+$/.test(ref) ? locate(`${LIBRARY}/${ref}`) : null
   const full = inLibrary ?? locate(ref)
   if (full && statSync(full).isDirectory()) {

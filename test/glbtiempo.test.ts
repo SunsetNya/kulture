@@ -47,7 +47,7 @@ test("cada pieza va por donde la lleva el motor: grupos, espejos, huesos, gestos
     { op: "mesh.box", name: "luego", size: 0.4, at: [0, -2, 0.2] }, { op: "object.set", target: "luego", visible: false }, { op: "anim.tween", target: "luego", visible: true, start: 1.61, end: 1.61 },
     { op: "mesh.box", name: "nunca", size: 0.4, at: [0, -4, 0.2] }, { op: "object.set", target: "nunca", visible: false },
     { op: "mesh.sphere", name: "cara", radius: 0.3, segments: 8, rings: 6, at: [0, -3, 1] }, { op: "morph.make", target: "cara", morph: "ancha", weight: 0, ops: [{ op: "mesh.transform", faces: "all", scale: [1.5, 1, 1] }] }, { op: "anim.tween", target: "cara", morph: { ancha: 1 }, start: 0.5, end: 2 },
-    { op: "rig.create", name: "brazo", bones: [{ name: "a", parent: null, head: [0, 3, 0], tail: [0, 3, 1] }, { name: "b", parent: "a", head: [0, 3, 1], tail: [0, 3, 2] }] }, { op: "mesh.box", name: "palo", size: [0.1, 0.1, 2], at: [0, 3, 1], segments: [1, 1, 8] }, { op: "rig.bind", target: "palo", rig: "brazo" },
+    { op: "rig.create", name: "brazo", bones: [{ name: "a", parent: null, head: [0, 3, 0], tail: [0, 3, 1] }, { name: "b", parent: "a", head: [0, 3, 1], tail: [0, 3, 2] }] }, { op: "mesh.box", name: "palo", size: [0.1, 0.1, 2], at: [0, 3, 1], segments: [1, 1, 8] }, { op: "rig.bind", target: "palo", rig: "brazo", volume: false },
     { op: "anim.pose", target: "brazo", bones: { b: { rotate: [0, 60, 0] } }, start: 0, end: 1.5 }, { op: "anim.tween", target: "brazo", move: [0, 1, 0], start: 1, end: 3 })
   const r = await pack(k), g = glbPlayer(r.file)
   assert.deepEqual(r.scene, { animation: "escena", seconds: 3, fps: 30 })
@@ -127,7 +127,7 @@ test("lo que cuelga de una cámara va con ella, y ella sigue mirando a su sitio"
 
 test("las animaciones de un esqueleto van sueltas detrás de la escena, sin las que hizo una orden para sí", async () => {
   const k = fresh(), bones = [{ name: "a", parent: null, head: [0, 0, 0], tail: [0, 0, 1] }, { name: "b", parent: "a", head: [0, 0, 1], tail: [0, 0, 2] }]
-  run(k, { op: "rig.create", name: "brazo", bones }, { op: "mesh.box", name: "palo", size: [0.1, 0.1, 2], at: [0, 0, 1], segments: [1, 1, 8] }, { op: "rig.bind", target: "palo", rig: "brazo" },
+  run(k, { op: "rig.create", name: "brazo", bones }, { op: "mesh.box", name: "palo", size: [0.1, 0.1, 2], at: [0, 0, 1], segments: [1, 1, 8] }, { op: "rig.bind", target: "palo", rig: "brazo", volume: false },
     { op: "anim.create", target: "brazo", name: "saludo", duration: 1, loop: false }, { op: "anim.key", target: "brazo", clip: "saludo", time: 0 }, { op: "rig.pose", target: "brazo", bones: { b: { rotate: [0, 90, 0] } } }, { op: "anim.key", target: "brazo", clip: "saludo", time: 1 }, { op: "rig.pose", target: "brazo", reset: true })
   const alone = await pack(k), a = glbPlayer(alone.file)
   assert.equal(alone.scene, undefined, "una sola animación que suena sola no es una escena")

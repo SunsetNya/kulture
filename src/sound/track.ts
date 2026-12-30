@@ -17,7 +17,7 @@ import { type Report, hear } from "./ear.ts"
 import { LASTING, SINGS, lengthOf, played } from "./make.ts"
 import { linear, type Track, echo, loudness, mastered, mixed } from "./mix.ts"
 import { type Played, looped, playScore } from "./music.ts"
-import { readScore } from "./score.ts"
+import { silentFrom } from "./pulse.ts"
 import { type Noise, heardThrough } from "./through.ts"
 
 /** Un trozo de escena y, si se mira por algún sitio, por dónde en cada segundo: es desde donde se oye. */
@@ -129,8 +129,7 @@ export function soundtrack(state: State, ear: Ear, stock?: Stock): Soundtrack | 
 }
 
 /** Hasta qué segundo suena algo. Lo que no acaba solo (lluvia, un motor) cuenta si se le ha dicho cuánto dura. */
-export const soundsUntil = (state: State): number =>
-  Math.max(0, ...(state.scene.sounds as readonly Noise[]).map((s) => (s.live || s.loop || (LASTING.has(s.make?.kind ?? "") && s.long === undefined) ? 0 : Math.max(0, ...s.times) + (s.long ?? (s.file ? s.file.seconds - s.from : s.score ? readScore(s.score).seconds + 1 : s.make ? lengthOf(s.make) : 1)) / (s.speed ?? 1))))
+export const soundsUntil = (state: State): number => silentFrom(state.scene)
 
 /** Un sonido solo, tal como se hizo, sin lo que le hace la escena. */
 export function alone(state: State, id: string): { readonly s: Noise; readonly channels: readonly Float32Array[]; readonly heard: Report } {

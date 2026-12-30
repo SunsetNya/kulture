@@ -108,6 +108,8 @@ const PATHS = {
   target: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="2.2" class="solid"/>',
   lens: '<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v7M20.3 10l-6.6 2.3M17 19l-4-5.7M7 19l4-5.7M3.7 10l6.6 2.3"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
+  shine: '<path d="M12 3.5 13.9 9l5.6 2-5.6 2L12 18.5 10.1 13l-5.6-2 5.6-2zM19 16.5v4M17 18.5h4"/>',
+  mouse: '<rect x="6" y="3" width="12" height="18" rx="6"/><path d="M12 7v3.5"/>',
   expand: '<path d="M14 4h6v6M20 4l-6.5 6.5M10 20H4v-6M4 20l6.5-6.5"/>',
   compare: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M12 3v18M8.5 10 6.5 12l2 2M15.5 10l2 2-2 2"/>',
   eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>',

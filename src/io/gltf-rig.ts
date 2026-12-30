@@ -209,31 +209,8 @@ export function buildRig(tree: Tree, joints: Joints, flesh: readonly Flesh[], he
   const bones = christened(raw.map((b): Bone => ({ ...b, head: clean(m4.point(into, b.head), size), tail: clean(m4.point(into, b.tail), size) }))), legs = bodyOf({ bones, pose: {}, poses: {}, clips: {} })?.legs.length
 
   // Cuánto se ha movido cada hueso desde el reposo, y de ahí su giro, su sitio y su tamaño vistos desde su padre
-  const slot = new Map(keep.map((k, i) => [k, i])), parent = keep.map((k) => (up[k] < 0 ? -1 : slot.get(up[k])!)), Q = bones.map(restQuat), back = keep.map((k) => m4.mul(m4.invert(m4.mul(UP, rest[k])), space)), front = m4.mul(into, UP)
-  let skewed = false
-  const poseOf = (W: (j: number) => Mat4): { q: Quat; t: Vec3; s: number }[] => {
-    const q: Quat[] = [], h: Vec3[] = [], s: number[] = []
-    return keep.map((k, i) => {
-      const D = m4.mul(m4.mul(front, W(list[k])), back[i]), d = parted(D), p = parent[i]
-      skewed ||= d.skewed
-      q[i] = qmul(d.q, Q[i])
-      h[i] = m4.point(D, bones[i].head)
-      s[i] = d.s
-      const fs = p < 0 ? 1 : s[p] || 1, fq = p < 0 ? Q[i] : qmul(q[p], qmul(qconj(Q[p]), Q[i])), o = p < 0 ? bones[i].head : v3.add(h[p], v3.scale(qrot(q[p], qrot(qconj(Q[p]), v3.sub(bones[i].head, bones[p].head))), fs))
-      return { q: qnorm(qmul(qconj(fq), q[i])), t: v3.scale(qrot(qconj(fq), v3.sub(h[i], o)), 1 / fs), s: s[i] / fs }
-    })
-  }
-  const written = (at: ReturnType<typeof poseOf>): Pose => {
-    const out: { [bone: string]: BonePose } = {}
-    at.forEach(({ q, t, s }, i) => {
-      const p: { q?: Quat; t?: Vec3; s?: number } = {}
-      if (Math.hypot(q[0], q[1], q[2]) > 1e-5) p.q = (q[3] < 0 ? q.map((v) => -v) : q).map((v) => Math.round(v * 1e6) / 1e6) as Quat
-      if (v3.len(t) > 2e-5 * size) p.t = t.map((v) => Number(v.toPrecision(6))) as Vec3
-      if (Math.abs(s - 1) > 1e-4) p.s = Math.round(s * 1e5) / 1e5
-      if (Object.keys(p).length) out[bones[i].name] = p
-    })
-    return out
-  }
+  const slot = new Map(keep.map((k, i) => [k, i])), back = keep.map((k) => m4.mul(m4.invert(m4.mul(UP, rest[k])), space)), front = m4.mul(into, UP)
+  const body = poser(bones, size), poseOf = (W: (j: number) => Mat4): Turned[] => body.poseOf(keep.map((k, i) => m4.mul(m4.mul(front, W(list[k])), back[i])))
   const chain = new Set(list)
   for (const j of list) for (let a = tree.above.get(j); a !== undefined && !chain.has(a); a = tree.above.get(a)) chain.add(a)
   const path = tree.order.filter((i) => chain.has(i)), clips: { [name: string]: Clip } = {}, idle: string[] = []
@@ -247,29 +224,68 @@ export function buildRig(tree: Tree, joints: Joints, flesh: readonly Flesh[], he
       return poseOf((j) => W.get(j)!)
     })
     const on = faces.map((f) => times.map((t) => play.weightsAt(f.part, t)!))
-    // Las claves que hacen falta para que ningún hueso se aparte de donde lo pone el archivo
-    const tracks: { track: Track; values: Float64Array }[] = [
-      ...bones.flatMap((_, i) => [
-        { track: line(4, "turn", 1e-3), values: aligned(all.map((x) => x[i].q)) }, { track: line(3, "line", 1e-4 * size), values: Float64Array.from(all.flatMap((x) => x[i].t)) }, { track: line(1, "line", 1e-3), values: Float64Array.from(all, (x) => x[i].s) },
-      ]),
-      ...on.map((w) => ({ track: line(w[0].length, "line", 1e-3), values: Float64Array.from(w.flat()) })),
-    ]
-    const need = thin(times, tracks), duration = Math.max(play.length, 1e-3), keys = need.map((i): Key => ({
-      t: Math.round(times[i] * 1e5) / 1e5, ease: "linear", pose: written(all[i]),
-      ...(faces.length ? { morphs: Object.fromEntries(faces.map((f, k) => [f.part, Object.fromEntries(on[k][i].map((w, c) => [String(c), Math.round(w * 1e4) / 1e4]))])) } : {}),
-    }))
-    const a0 = all[0], a1 = all[all.length - 1], loop = keys.length > 1 && a0.every((b, i) => Math.abs(b.q.reduce((s, v, c) => s + v * a1[i].q[c], 0)) > Math.cos(0.045) && v3.dist(b.t, a1[i].t) < 0.02 * size) && on.every((w) => w[0].every((v, c) => Math.abs(v - w[w.length - 1][c]) < 0.05))
-    // En bucle, después de la última clave se vuelve a la primera: la que la repite al final sobra
-    if (loop && keys.length > 2 && keys[0].t < 1e-4 && keys.at(-1)!.t > duration - 1e-4) keys.pop()
-    clips[play.name] = { duration: Math.round(duration * 1e5) / 1e5, loop, keys }
-    if (!on.length && bones.length > 1 && !all.some((x) => x.some((b, i) => Math.abs(b.q.reduce((s, v, c) => s + v * a0[i].q[c], 0)) < 0.99999))) idle.push(play.name)
+    const { clip, idle: still } = clipOf(bones, body, times, all, play.length, faces.map((f, k) => ({ part: f.part, on: on[k] })))
+    clips[play.name] = clip
+    if (still) idle.push(play.name)
   }
   // Blender apunta a cada cosa las acciones de todas: la que no dobla ningún hueso no es la suya, y no va la primera, que es la que suena
   if (idle.length < Object.keys(clips).length) for (const k of idle) { const c = clips[k]; delete clips[k]; clips[k] = c }
-  const pose = written(poseOf((j) => tree.world[j]!))
-  if (skewed) tree.note(`Algún hueso de "${name}" se estira más por un lado que por otro, y aquí crece igual por todos: puede no quedar idéntico.`)
+  const pose = body.written(poseOf((j) => tree.world[j]!))
+  if (body.skewed) tree.note(`Algún hueso de "${name}" se estira más por un lado que por otro, y aquí crece igual por todos: puede no quedar idéntico.`)
   const bone = list.map((_, k) => { let i = k; while (mark.has(i)) i = up[i]; return slot.get(i)! })
   return { rig: { name, at: origin, yaw, bones, pose, clips, ...(legs ? { limits: templateLimits(legs === 2 ? "biped" : "quadruped", bones) } : {}) }, bone, space }
+}
+
+/** Cómo está un hueso visto desde su padre: su giro, lo que se ha corrido y lo que ha crecido. */
+type Turned = { q: Quat; t: Vec3; s: number }
+export type Poser = { readonly poseOf: (moved: readonly Mat4[]) => Turned[]; readonly written: (at: readonly Turned[]) => Pose; readonly size: number; readonly skewed: boolean }
+/** Pasa a posturas lo que se ha movido cada hueso desde su reposo (una matriz en el espacio del esqueleto, cada padre antes que sus hijos). */
+export function poser(bones: readonly Bone[], size: number): Poser {
+  const slot = new Map(bones.map((b, i) => [b.name, i])), parent = bones.map((b) => (b.parent === null ? -1 : slot.get(b.parent)!)), Q = bones.map(restQuat)
+  let skewed = false
+  return {
+    size, get skewed() { return skewed },
+    poseOf(moved) {
+      const q: Quat[] = [], h: Vec3[] = [], s: number[] = []
+      return bones.map((b, i) => {
+        const D = moved[i], d = parted(D), p = parent[i]
+        skewed ||= d.skewed
+        q[i] = qmul(d.q, Q[i])
+        h[i] = m4.point(D, b.head)
+        s[i] = d.s
+        const fs = p < 0 ? 1 : s[p] || 1, fq = p < 0 ? Q[i] : qmul(q[p], qmul(qconj(Q[p]), Q[i])), o = p < 0 ? b.head : v3.add(h[p], v3.scale(qrot(q[p], qrot(qconj(Q[p]), v3.sub(b.head, bones[p].head))), fs))
+        return { q: qnorm(qmul(qconj(fq), q[i])), t: v3.scale(qrot(qconj(fq), v3.sub(h[i], o)), 1 / fs), s: s[i] / fs }
+      })
+    },
+    written(at) {
+      const out: { [bone: string]: BonePose } = {}
+      at.forEach(({ q, t, s }, i) => {
+        const p: { q?: Quat; t?: Vec3; s?: number } = {}
+        if (Math.hypot(q[0], q[1], q[2]) > 1e-5) p.q = (q[3] < 0 ? q.map((v) => -v) : q).map((v) => Math.round(v * 1e6) / 1e6) as Quat
+        if (v3.len(t) > 2e-5 * size) p.t = t.map((v) => Number(v.toPrecision(6))) as Vec3
+        if (Math.abs(s - 1) > 1e-4) p.s = Math.round(s * 1e5) / 1e5
+        if (Object.keys(p).length) out[bones[i].name] = p
+      })
+      return out
+    },
+  }
+}
+/** Las claves que hacen falta para que ningún hueso se aparte de donde lo pone el archivo. `once`: no se repite, aunque acabe como empieza. `idle`: no mueve ninguno. */
+export function clipOf(bones: readonly Bone[], { size, written }: Poser, times: readonly number[], all: readonly Turned[][], length: number, faces: readonly { part: number; on: readonly (readonly number[])[] }[] = [], once = false): { clip: Clip; idle: boolean } {
+  const tracks: { track: Track; values: Float64Array }[] = [
+    ...bones.flatMap((_, i) => [
+      { track: line(4, "turn", 1e-3), values: aligned(all.map((x) => x[i].q)) }, { track: line(3, "line", 1e-4 * size), values: Float64Array.from(all.flatMap((x) => x[i].t)) }, { track: line(1, "line", 1e-3), values: Float64Array.from(all, (x) => x[i].s) },
+    ]),
+    ...faces.map(({ on }) => ({ track: line(on[0].length, "line", 1e-3), values: Float64Array.from(on.flat()) })),
+  ]
+  const need = thin(times, tracks), duration = Math.max(length, 1e-3), keys = need.map((i): Key => ({
+    t: Math.round(times[i] * 1e5) / 1e5, ease: "linear", pose: written(all[i]),
+    ...(faces.length ? { morphs: Object.fromEntries(faces.map((f) => [f.part, Object.fromEntries(f.on[i].map((w, c) => [String(c), Math.round(w * 1e4) / 1e4]))])) } : {}),
+  }))
+  const a0 = all[0], a1 = all[all.length - 1], loop = !once && keys.length > 1 && a0.every((b, i) => Math.abs(b.q.reduce((s, v, c) => s + v * a1[i].q[c], 0)) > Math.cos(0.045) && v3.dist(b.t, a1[i].t) < 0.02 * size) && faces.every(({ on }) => on[0].every((v, c) => Math.abs(v - on[on.length - 1][c]) < 0.05))
+  // En bucle, después de la última clave se vuelve a la primera: la que la repite al final sobra
+  if (loop && keys.length > 2 && keys[0].t < 1e-4 && keys.at(-1)!.t > duration - 1e-4) keys.pop()
+  return { clip: { duration: Math.round(duration * 1e5) / 1e5, loop, keys }, idle: !faces.length && bones.length > 1 && !all.some((x) => x.some((b, i) => Math.abs(b.q.reduce((s, v, c) => s + v * a0[i].q[c], 0)) < 0.99999)) }
 }
 
 const line = (size: number, how: Track["how"], tol: number): Track => ({ target: { path: "" }, type: "SCALAR", size, how, tol, still: [] })

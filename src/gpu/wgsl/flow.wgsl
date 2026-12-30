@@ -31,16 +31,12 @@ fn pointOf(i: u32) -> vec4f {
   if (copy != NONE && (bitcast<u32>(nodes[S.copies + copy * COPY_SIZE + 5u].w) & 1u) != 0u) { k = k.yx; }
   return vec4f(T[0] + k.x * T[1] + k.y * T[2], 1.0);
 }
-/// En qué píxel cae un punto del mundo (los centros, en números enteros). z: a qué distancia está; negativa, detrás de la cámara
-fn seenAt(p: vec3f) -> vec3f {
-  let c = seatNow(TIME);
-  let d = p - c.eye;
-  let z = dot(d, c.fwd);
-  let ortho = (S.flags & F_ORTHO) != 0u;
-  if (!ortho && !(z > 1e-6)) { return vec3f(0.0, 0.0, -1.0); }
-  let k = select(z, 1.0, ortho);
-  let q = bentBy(S.bend, vec2f(dot(d, c.right), dot(d, c.up)) / k) / vec2f(c.tanX, c.tanY) - S.shift;
-  return vec3f((q.x + 1.0) * 0.5 * f32(W.width) - 0.5, (1.0 - q.y) * 0.5 * f32(W.height) - 0.5, select(length(d), z, ortho));
+/// En qué píxel cae un punto del mundo (los centros, en números enteros), visto con el ojo del píxel `me`. z: a qué distancia está; negativa, detrás de la cámara
+fn seenAt(p: vec3f, me: vec2u) -> vec3f {
+  let c = glassOf(seatNow(TIME));
+  let size = vec2f(f32(W.width), f32(W.height));
+  let v = spotOf(c, p, sideOf(c, (vec2f(me) + 0.5) / size));
+  return vec3f(v.xy * size - 0.5, v.z);
 }
 fn putFlow(at: u32, d: vec2f) { hist[at + 6u] = pack2x16float(select(vec2f(LOST), d, max(abs(d.x), abs(d.y)) < 8000.0)); }
 
@@ -56,7 +52,7 @@ fn depart(@builtin(global_invocation_id) id: vec3u) {
     putFlow(at, vec2f(LOST));
     return;
   }
-  let q = seenAt(p.xyz);
+  let q = seenAt(p.xyz, id.xy);
   putFlow(at, select(vec2f(LOST), q.xy - vec2f(id.xy), q.z > 0.0));
   let seen = bitcast<f32>(hist[at + 4u]);
   var more = select(0u, 2u, abs(seen - q.z) > 0.02 * q.z);
@@ -76,7 +72,7 @@ fn arrive(@builtin(global_invocation_id) id: vec3u) {
     putFlow(at, vec2f(LOST));
     return;
   }
-  let q = seenAt(p.xyz);
+  let q = seenAt(p.xyz, id.xy);
   putFlow(at, select(vec2f(LOST), q.xy - vec2f(id.xy) - from0, q.z > 0.0));
 }
 
@@ -87,14 +83,9 @@ fn behind(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= W.width || id.y >= W.height) { return; }
   let i = id.y * W.width + id.x;
   TIME = 0.5;
-  let c = seatNow(TIME);
-  var d = c.fwd;
-  if ((S.flags & F_ORTHO) == 0u) {
-    let u = (f32(id.x) + 0.5) / f32(W.width) * 2.0 - 1.0 + S.shift.x;
-    let v = 1.0 - (f32(id.y) + 0.5) / f32(W.height) * 2.0 + S.shift.y;
-    let r = unbentBy(S.bend, vec2f(c.tanX * u, c.tanY * v));
-    d = normalize(c.fwd + c.right * r.x + c.up * r.y);
-  }
+  let c = glassOf(seatNow(TIME));
+  let g = (vec2f(id.xy) + 0.5) / vec2f(f32(W.width), f32(W.height));
+  let d = lineOf(c, g, sideOf(c, g)).d;
   var e = skyFrom(c.eye, d);
   if (W.sunCos < 1.5) {
     let a = length(d - W.sunDir);

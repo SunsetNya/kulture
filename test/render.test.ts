@@ -264,7 +264,7 @@ test("entorno: el muestreo por importancia es una densidad válida y da la misma
   assert.ok(Math.abs(img[(3 * 8 + 2) * 4 + 2] - ra[2]) < 0.2)
 })
 
-test("curvas de tono: los valores de three.js", () => {
+test("curvas de tono: los valores de three.js y, en AgX, los de Blender", () => {
   const o = new Float64Array(3)
   toneMap("neutral", 0.18, 0.18, 0.18, o)
   assert.ok(Math.abs(o[0] - 0.14) < 0.002)
@@ -274,13 +274,16 @@ test("curvas de tono: los valores de three.js", () => {
   assert.ok(Math.abs(o[0] - 0.46) < 1e-12, "entre 0.08 y 0.76 solo resta 0.04")
   toneMap("filmic", 0.18, 0.18, 0.18, o)
   assert.ok(Math.abs(o[0] - 0.213) < 0.004)
-  // AgX: valores sacados de evaluar aparte las matrices del sombreador de three
-  for (const [v, want] of [[0.02, 0.0182], [0.18, 0.2145], [1, 0.5902], [4, 0.861]]) {
-    toneMap("agx", v, v, v, o)
-    assert.ok(o.every((c) => Math.abs(c - want) < 1e-3), `agx ${v}: ${o}`)
+  // AgX: grises, naranjas, rojos, azules y verdes, de casi negro a muy por encima del blanco. Los números de 0 a 255 los dio Blender 5.2, sin más contraste que el suyo
+  const seen = (x: number): number => 255 * (x <= 0.0031308 ? 12.92 * x : 1.055 * x ** (1 / 2.4) - 0.055)
+  const off: number[] = []
+  for (const [rgb, want] of [[[0.0225, 0.0225, 0.0225], [35, 35, 35]], [[0.18, 0.18, 0.18], [118, 118, 118]], [[0.72, 0.72, 0.72], [185, 185, 185]], [[2.88, 2.88, 2.88], [226, 226, 226]], [[0.0225, 0.01125, 0.005625], [34, 20, 10]], [[0.18, 0.09, 0.045], [116, 80, 53]], [[0.72, 0.36, 0.18], [189, 152, 125]], [[2.88, 1.44, 0.72], [229, 206, 191]], [[0.0225, 0.001125, 0.000675], [31, 2, 0]], [[0.18, 0.009, 0.0054], [112, 18, 0]], [[0.72, 0.036, 0.0216], [201, 65, 42]], [[2.88, 0.144, 0.0864], [247, 149, 135]], [[0.001125, 0.00675, 0.0225], [0, 16, 34]], [[0.009, 0.054, 0.18], [7, 68, 117]], [[0.036, 0.216, 0.72], [73, 134, 191]], [[0.144, 0.864, 2.88], [163, 194, 232]], [[0.00225, 0.018, 0.0045], [3, 27, 8]], [[0.018, 0.144, 0.036], [27, 100, 47]], [[0.072, 0.576, 0.144], [107, 174, 114]], [[0.288, 2.304, 0.576], [181, 221, 184]]] as [number[], number[]][]) {
+    toneMap("agx", rgb[0]!, rgb[1]!, rgb[2]!, o)
+    o.forEach((c, i) => off.push(Math.abs(seen(c) - want[i]!)))
+    assert.ok(Math.max(...off.slice(-3)) < 9, `agx ${rgb}: ${[...o].map(seen)}, y en Blender ${want}`)
   }
-  toneMap("agx", 0.6, 0.1, 0.05, o)
-  assert.ok(Math.abs(o[0] - 0.5166) < 1e-4 && Math.abs(o[1] - 0.1588) < 1e-4 && Math.abs(o[2] - 0.0978) < 1e-4)
+  // De media, menos de un nivel de 255; con la curva de three eran nueve
+  assert.ok(off.reduce((a, b) => a + b, 0) / off.length < 1, `${off.map((v) => v.toFixed(1))}`)
   let last = -1
   for (let x = 0; x < 8; x += 0.05) {
     toneMap("filmic", x, x, x, o)

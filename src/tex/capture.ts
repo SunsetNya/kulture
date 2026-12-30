@@ -12,7 +12,8 @@ import { compileTexture, setFootprint } from "./eval.ts"
 import { SURF, SURF_SIZE, type TexEval, type TexPrep } from "./types.ts"
 
 /** Una pieza fina: sus triángulos, dónde está y lo que hace falta para saber qué color tiene en cada punto. */
-export type Fine = { readonly corner: Uint32Array; readonly P: Float32Array; readonly N: Float32Array; readonly slot: Uint16Array; readonly world: Mat4; readonly prep: TexPrep; /** Cuál es su primer triángulo en el árbol. */ readonly first: number }
+export type Fine = { readonly corner: Uint32Array; readonly P: Float32Array; readonly N: Float32Array; readonly slot: Uint16Array; readonly world: Mat4; readonly prep: TexPrep; /** Cuál es su primer triángulo en el árbol. */ readonly first: number; /** Cómo está de verdad, si su dibujo se lee en otra forma (una uña o una tela, en la lámina extendida): `P` y `N` son esa forma. */ readonly real?: Shape }
+type Shape = { readonly corner: Uint32Array; readonly P: Float32Array; readonly N: Float32Array }
 export type Captured = { size: number; /** Color y lo que tapa (sRGB), 4 bytes por punto. */ color: Uint8Array; normal: Uint8Array; /** Rugosidad y metal, 2 bytes. */ matter: Uint8Array; emissive: Uint8Array | null; /** Lo hundido: 255 abierto, 0 tapado. */ shade: Uint8Array | null; /** Qué parte de las cartas ha encontrado algo, y lo que mide un punto, en metros. */ found: number; texel: number }
 
 type Job = {
@@ -57,6 +58,8 @@ export function captureRows(j: Job, from: number, to: number): void {
     let mx = w0 * F.N[a] + bu * F.N[b] + bv * F.N[c], my = w0 * F.N[a + 1] + bu * F.N[b + 1] + bv * F.N[c + 1], mz = w0 * F.N[a + 2] + bu * F.N[b + 2] + bv * F.N[c + 2]
     l = Math.hypot(mx, my, mz) || 1
     mx /= l; my /= l; mz /= l
+    // Dónde está y hacia dónde mira en la escena: lo mismo, salvo que su dibujo se lea en otra forma
+    const S = F.real ?? F, sa = S.corner[s * 3] * 3, sb = S.corner[s * 3 + 1] * 3, sc = S.corner[s * 3 + 2] * 3
     const m = k.tex, nm = k.texN, qx = m[0] * lx + m[4] * ly + m[8] * lz + m[12], qy = m[1] * lx + m[5] * ly + m[9] * lz + m[13], qz = m[2] * lx + m[6] * ly + m[10] * lz + m[14]
     let tx = nm[0] * mx + nm[4] * my + nm[8] * mz, ty = nm[1] * mx + nm[5] * my + nm[9] * mz, tz = nm[2] * mx + nm[6] * my + nm[10] * mz
     l = Math.hypot(tx, ty, tz) || 1
@@ -74,17 +77,19 @@ export function captureRows(j: Job, from: number, to: number): void {
       if (tex.hasSlope(slot)) tex.heightGradient(slot, qx, qy, qz, tx, ty, tz, s, eps, g)
       else { const h0 = tex.height(slot, qx, qy, qz, tx, ty, tz, s); g[0] = (tex.height(slot, qx + eps, qy, qz, tx, ty, tz, s) - h0) / eps; g[1] = (tex.height(slot, qx, qy + eps, qz, tx, ty, tz, s) - h0) / eps; g[2] = (tex.height(slot, qx, qy, qz + eps, tx, ty, tz, s) - h0) / eps }
       let hx = m[0] * g[0] + m[1] * g[1] + m[2] * g[2], hy = m[4] * g[0] + m[5] * g[1] + m[6] * g[2], hz = m[8] * g[0] + m[9] * g[1] + m[10] * g[2]
+      if (F.real) { mx = w0 * S.N[sa] + bu * S.N[sb] + bv * S.N[sc]; my = w0 * S.N[sa + 1] + bu * S.N[sb + 1] + bv * S.N[sc + 1]; mz = w0 * S.N[sa + 2] + bu * S.N[sb + 2] + bv * S.N[sc + 2]; l = Math.hypot(mx, my, mz) || 1; mx /= l; my /= l; mz /= l; [hx, hy, hz] = carried(F, a, b, c, S, sa, sb, sc, hx, hy, hz) }
       const d = hx * mx + hy * my + hz * mz
       hx -= d * mx; hy -= d * my; hz -= d * mz
       const hl = Math.hypot(hx, hy, hz), e = hl > 4 ? 4 / hl : 1
       mx -= hx * e; my -= hy * e; mz -= hz * e
     }
+    else if (F.real) { mx = w0 * S.N[sa] + bu * S.N[sb] + bv * S.N[sc]; my = w0 * S.N[sa + 1] + bu * S.N[sb + 1] + bv * S.N[sc + 1]; mz = w0 * S.N[sa + 2] + bu * S.N[sb + 2] + bv * S.N[sc + 2] }
     // La normal de la fina, en el mundo, y de ahí al marco de la ligera (el de glTF: T, N × T, N)
     const M = k.out
     let gx = M[0] * mx + M[4] * my + M[8] * mz, gy = M[1] * mx + M[5] * my + M[9] * mz, gz = M[2] * mx + M[6] * my + M[10] * mz
     l = Math.hypot(gx, gy, gz) || 1
     gx /= l; gy /= l; gz /= l
-    if (spot) { const W = F.world; spot.set([W[0] * lx + W[4] * ly + W[8] * lz + W[12], W[1] * lx + W[5] * ly + W[9] * lz + W[13], W[2] * lx + W[6] * ly + W[10] * lz + W[14], gx, gy, gz], i * 6) }
+    if (spot) { const W = F.world, X_ = w0 * S.P[sa] + bu * S.P[sb] + bv * S.P[sc], Y_ = w0 * S.P[sa + 1] + bu * S.P[sb + 1] + bv * S.P[sc + 1], Z_ = w0 * S.P[sa + 2] + bu * S.P[sb + 2] + bv * S.P[sc + 2]; spot.set([W[0] * X_ + W[4] * Y_ + W[8] * Z_ + W[12], W[1] * X_ + W[5] * Y_ + W[9] * Z_ + W[13], W[2] * X_ + W[6] * Y_ + W[10] * Z_ + W[14], gx, gy, gz], i * 6) }
     let Tx = b0 * T[p] + b1 * T[q] + b2 * T[r], Ty = b0 * T[p + 1] + b1 * T[q + 1] + b2 * T[r + 1], Tz = b0 * T[p + 2] + b1 * T[q + 2] + b2 * T[r + 2]
     const td = Tx * nx + Ty * ny + Tz * nz
     Tx -= td * nx; Ty -= td * ny; Tz -= td * nz
@@ -95,6 +100,13 @@ export function captureRows(j: Job, from: number, to: number): void {
     normal[i * 3] = byte((gx * Tx + gy * Ty + gz * Tz) * 0.5 + 0.5); normal[i * 3 + 1] = byte((gx * Bx + gy * By + gz * Bz) * 0.5 + 0.5); normal[i * 3 + 2] = byte(Math.max(0.05, gx * nx + gy * ny + gz * nz) * 0.5 + 0.5)
   }
   setFootprint(0)
+}
+/** Una pendiente medida en la lámina extendida, llevada a la pieza como está: sube lo mismo a lo largo de los mismos lados del triángulo. */
+function carried(F: Shape, a: number, b: number, c: number, S: Shape, sa: number, sb: number, sc: number, gx: number, gy: number, gz: number): Vec3 {
+  const up = (q: number): number => gx * (F.P[q] - F.P[a]) + gy * (F.P[q + 1] - F.P[a + 1]) + gz * (F.P[q + 2] - F.P[a + 2]), u = up(b), v = up(c), e: Vec3 = [S.P[sb] - S.P[sa], S.P[sb + 1] - S.P[sa + 1], S.P[sb + 2] - S.P[sa + 2]], f: Vec3 = [S.P[sc] - S.P[sa], S.P[sc + 1] - S.P[sa + 1], S.P[sc + 2] - S.P[sa + 2]]
+  const n: Vec3 = [e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0]], n2 = n[0] ** 2 + n[1] ** 2 + n[2] ** 2
+  if (!(n2 > 0)) return [0, 0, 0]
+  return [(u * (f[1] * n[2] - f[2] * n[1]) + v * (n[1] * e[2] - n[2] * e[1])) / n2, (u * (f[2] * n[0] - f[0] * n[2]) + v * (n[2] * e[0] - n[0] * e[2])) / n2, (u * (f[0] * n[1] - f[1] * n[0]) + v * (n[0] * e[1] - n[1] * e[0])) / n2]
 }
 const area = (P: Float32Array, p: number, q: number, r: number): number => { const ax = P[q] - P[p], ay = P[q + 1] - P[p + 1], az = P[q + 2] - P[p + 2], bx = P[r] - P[p], by = P[r + 1] - P[p + 1], bz = P[r + 2] - P[p + 2]; return Math.hypot(ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx) }
 
@@ -200,7 +212,7 @@ export function capture(low: Low, high: readonly Omit<Fine, "first">[], { size, 
     // Todo lo fino, en el mundo y en un solo árbol
     let count = 0
     const fine: Fine[] = high.map((h) => { const f = { ...h, first: count }; count += h.corner.length / 3; return f }), soup = new Float32Array(count * 9)
-    for (const f of fine) { const W = f.world, flip = m4.det3(W) < 0; for (let i = 0; i < f.corner.length; i++) { const k = flip ? [0, 2, 1][i % 3] : i % 3, s = f.corner[i - (i % 3) + k] * 3, o = (f.first * 3 + i) * 3; for (let c = 0; c < 3; c++) soup[o + c] = W[c] * f.P[s] + W[4 + c] * f.P[s + 1] + W[8 + c] * f.P[s + 2] + W[12 + c] } }
+    for (const f of fine) { const W = f.world, flip = m4.det3(W) < 0, S = f.real ?? f; for (let i = 0; i < f.corner.length; i++) { const k = flip ? [0, 2, 1][i % 3] : i % 3, s = S.corner[i - (i % 3) + k] * 3, o = (f.first * 3 + i) * 3; for (let c = 0; c < 3; c++) soup[o + c] = W[c] * S.P[s] + W[4 + c] * S.P[s + 1] + W[8 + c] * S.P[s + 2] + W[12 + c] } }
     const bvh = buildBVH(soup, true), n = size * size, owner = owners(flat, nt, size), color = room(Uint8Array, n * 4), normal = room(Uint8Array, n * 3), matter = room(Uint8Array, n * 2), emissive = emits ? room(Uint8Array, n * 3) : null, cover = room(Uint8Array, n), spot = shade > 0 ? room(Float32Array, n * 6, false) : null
     share("captureRows", captureRows, { size, owner, uv: flat, corner: skin.corner, P: skin.P, N: skin.N, tangent: T, bvh, fine, reach, color, normal, matter, emissive, cover, spot } satisfies Job, size, 16)
     let asked = 0, found = 0, flatArea = 0, worldArea = 0

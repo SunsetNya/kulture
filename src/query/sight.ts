@@ -149,7 +149,7 @@ export function seen(state: State, camera: Obj, asked?: unknown): Record<string,
   }
   pierced.clear()
   const framed = (box: Box): boolean => {
-    const { min, max } = box, c = [0, 1, 2, 3, 4, 5, 6, 7].map((i): Vec3 => [i & 1 ? max[0] : min[0], i & 2 ? max[1] : min[1], i & 4 ? max[2] : min[2]]).map((p) => { const d = v3.sub(p, eye.eye), z = v3.dot(d, eye.forward), k = eye.ortho ? 1 : z; return [z, v3.dot(d, eye.right) - eye.tanX * k, -v3.dot(d, eye.right) - eye.tanX * k, v3.dot(d, eye.up) - eye.tanY * k, -v3.dot(d, eye.up) - eye.tanY * k] })
+    const { min, max } = box, c = [0, 1, 2, 3, 4, 5, 6, 7].map((i): Vec3 => [i & 1 ? max[0] : min[0], i & 2 ? max[1] : min[1], i & 4 ? max[2] : min[2]]).map((p) => { const d = v3.sub(p, eye.eye), z = v3.dot(d, eye.forward), k = eye.ortho ? 1 : z; const x = v3.dot(d, eye.right), y = v3.dot(d, eye.up), [sx, sy] = eye.shift ?? [0, 0]; return [z, x - eye.tanX * k * (1 + sx), eye.tanX * k * (sx - 1) - x, y - eye.tanY * k * (1 + sy), eye.tanY * k * (sy - 1) - y] })
     return !c.every((q) => q[0] <= 0) && ![1, 2, 3, 4].some((k) => c.every((q) => q[k] > 0))
   }
   // La caja puede entrar en el encuadre y la pieza no: si ninguno de sus vértices cae dentro, se dibuja sola

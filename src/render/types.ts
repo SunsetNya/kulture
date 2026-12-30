@@ -193,7 +193,7 @@ export const LS_SIZE = 8
  * Imagen esférica del entorno (el cielo calculado o una foto HDR), empaquetada con packRGB. Columna = longitud desde +X
  * en sentido antihorario; fila 0 = cénit. kind 0: filas iguales; 1: apretadas hacia el horizonte (el cielo).
  */
-export type EnvMap = { width: number; height: number; data: Uint32Array; kind: 0 | 1; veil?: Veil }
+export type EnvMap = { width: number; height: number; data: Uint32Array; kind: 0 | 1; veil?: Veil; /** Estrellas y luna, para lo que se mira de frente (night.ts). */ night?: Float32Array }
 /**
  * Las nubes altas del cielo, finas: `cover` es la carta de lo que tapan (ver cirrus.ts) y `clear` y `cloud`, dos imágenes como la del entorno con lo que se
  * ve donde no hay nube y donde la hay cerrada. Solo para lo que se mira de frente o en un espejo: la luz sale de `data`, que ya las lleva, difusas.
@@ -214,6 +214,8 @@ export type EnvData = {
   power: number
   /** Datos ya calculados del preset: giro, fuerza y colores en lineal (disposición interna de env.ts). */
   aux: Float64Array
+  /** Lo que mide un píxel, en radianes: una estrella no puede ser más fina. */
+  pixel: number
 }
 
 // ------------------------------------------------------------------ escena empaquetada (scene.ts → integrator.ts)
@@ -289,6 +291,12 @@ export type PackedCamera = {
   ortho: boolean
   /** Mira a todas partes: la imagen es la esfera entera desenrollada (equirectangular), con lo de delante en el centro. `tanX` y `tanY`: qué parte de ella es el trozo (1, entera). */
   round?: boolean
+  /** Un ojo de pez: `tanX` y `tanY` son ángulos (en radianes) y no tangentes. `cut`: hasta qué ángulo llega su círculo; 0, llena la imagen. */
+  fish?: { cut: number }
+  /** Dos ojos en la misma imagen: los metros de cada uno al medio, uno partido por la distancia a la que coinciden (0: miran en paralelo) y si van uno encima del otro, y no al lado. */
+  stereo?: { half: number; converge: number; over: boolean }
+  /** Lo que se corre la lente, en medias anchuras y medias alturas de la imagen entera (`Eye` en core/eye.ts). */
+  shift?: readonly [number, number]
   /** No es una cámara: cada píxel mira a un punto de una superficie, desde encima, y apunta la luz que le llega (lightmap.ts). TEXEL números por píxel. */
   texels?: Float32Array
   /** Lo que la lente dobla las rectas (core/eye.ts). */
@@ -409,6 +417,8 @@ export type PackedScene = {
  *  · objId: objeto (índice + 1; 0 = nada) que ve el CENTRO del píxel. Se escribe una vez, con la muestra 0.
  */
 export type Film = {
+  /** Solo tiene de verdad la opacidad y la distancia (`lightFilm`): lo demás se reserva si alguien lo toca. */
+  slim?: boolean
   width: number
   height: number
   colorA: Float32Array // 3 por píxel
@@ -601,6 +611,8 @@ export type RenderOptions = {
   noise?: number
   /** Un `frame` limpio del que solo interesa la imagen: ni su ruido, ni qué objeto hay en cada punto. */
   thin?: boolean
+  /** Con `thin`: sin reservar siquiera sitio para lo que no se mira. */
+  slim?: boolean
   /** Sin hacer el PNG al acabar: los puntos, tal cual (`rgba` en lo que se devuelve). */
   raw?: boolean
   /** Se llama en cuanto quien traza tiene su encargo: mientras lo hace, quien lo pidió puede ir haciendo otra cosa. */
@@ -692,6 +704,8 @@ export interface Renderer {
   reel(width: number, height: number): Promise<Reel | null>
   /** Corta el fotograma de vídeo que esté a medias. */
   halt(): void
+  /** Suelta la película del último fotograma, que se guarda por si el siguiente mide lo mismo. */
+  forget(): void
   /** Va compilando lo que hará falta, mientras se prepara la escena. No falla: si no se puede, ya se verá al trazar. */
   warm(needs: Needs): Promise<void>
   /** ¿Va a hacer falta el árbol de cada malla? Con una tarjeta que traza rayos por su cuenta, no: levanta los suyos. */

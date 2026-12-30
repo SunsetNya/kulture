@@ -5,6 +5,7 @@ import * as THREE from "three"
 import { bus } from "./dom.js"
 import { binary, build, drawBones, measure, objects, recount, slotMaterials } from "./model.js"
 import { discard, skinned } from "./skinned.js"
+import { at } from "./place.js"
 import { currentView, fitStage, lookThrough, onFrame, sceneBox, stir, wake, world } from "./stage.js"
 import { say } from "./words.js"
 
@@ -106,7 +107,7 @@ export function stopFilm() {
 /** Trae la banda sonora de la película y la deja lista. */
 async function hear(of, url) {
   try {
-    const r = await fetch(url)
+    const r = await fetch(at(url))
     if (!r.ok || film !== of) return
     const src = URL.createObjectURL(await r.blob())
     if (film !== of) return URL.revokeObjectURL(src)

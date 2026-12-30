@@ -10,7 +10,7 @@ import { brief } from "../core/rest.ts"
 import { shared } from "../core/shared.ts"
 import { type Mat4, type Vec3, m4, v3 } from "../math/vec.ts"
 import { PolyMesh, trianglesOf } from "../mesh/mesh.ts"
-import { type State, type Obj, isShown, neutralMesh, restMesh, worldMatrix } from "../core/doc.ts"
+import { type State, type Obj, isShown, midwaysOf, neutralMesh, restMesh, worldMatrix } from "../core/doc.ts"
 import { allLinks, modsKey } from "../core/modifiers.ts"
 import type { Tx } from "../core/ops.ts"
 import { type Morphs, cleanOn, drivenBy } from "../core/morph.ts"
@@ -90,7 +90,7 @@ function transformPoints(P: ArrayLike<number>, M: Mat4, out: { [i: number]: numb
  * descartando los que quedan al otro lado de la superficie, y suavizado sobre la malla); `rigid` lo ata todo a un
  * hueso (el pedido o el más cercano al centro de la malla).
  */
-export function computeSkin(state: State, mesh: Obj, rigObj: Obj, mode: "auto" | "rigid", bone?: string, smooth?: number, without?: readonly string[], later = false): Skin {
+export function computeSkin(state: State, mesh: Obj, rigObj: Obj, mode: "auto" | "rigid", bone?: string, smooth?: number, without?: readonly string[], later = false, full = true): Skin {
   const rig = rigObj.rig!
   const rest = neutralMesh(mesh)
   const B = bindMatrix(state, mesh, rigObj)
@@ -124,6 +124,7 @@ export function computeSkin(state: State, mesh: Obj, rigObj: Obj, mode: "auto" |
     w: weights.w,
     bind: B,
     ...(used ? { bone: used } : {}),
+    ...(mode === "auto" && full ? { full: rig.bones.length } : {}),
     ...(mode === "auto" && smooth !== undefined && smooth !== 2 ? { smooth } : {}), ...(mode === "auto" && without?.length ? { without: [...without] } : {}),
     key: bonesKey(rig),
     shape: shapeKey(mesh),
@@ -169,9 +170,9 @@ export function neverPulls(sk: Skin, bone: number): boolean {
 }
 
 /** Un vínculo con unos pesos ya sabidos: los de la piel que hay debajo de una prenda. `bind`: de la malla al esqueleto. */
-export const ownWeights = (mesh: Obj, rigObj: Obj, { idx, w }: { readonly idx: Uint16Array; readonly w: Float32Array }, bind: Mat4): Skin => {
+export const ownWeights = (mesh: Obj, rigObj: Obj, { idx, w }: { readonly idx: Uint16Array; readonly w: Float32Array }, bind: Mat4, { full, mid }: Pick<Skin, "full" | "mid"> = {}): Skin => {
   const rig = rigObj.rig!, mats = poseMats(rig)
-  return { rig: rigObj.id, mode: "own", n: neutralMesh(mesh).nv, idx, w, bind, key: bonesKey(rig), shape: shapeKey(mesh), ...(mats ? { mats } : {}) }
+  return { rig: rigObj.id, mode: "own", n: neutralMesh(mesh).nv, idx, w, bind, ...(full ? { full: rig.bones.length, ...(mid ? { mid } : {}) } : {}), key: bonesKey(rig), shape: shapeKey(mesh), ...(mats ? { mats } : {}) }
 }
 
 const placedCache = brief<PolyMesh, { key: string; mesh: PolyMesh }>()
@@ -204,21 +205,22 @@ export function skinLike(state: State, mesh: Obj, rigObj: Obj, like: Obj, whole:
     return { idx: I, w: V }
   }
   const { idx, w } = like.skin!, carried = (to: PolyMesh): Weights => memo("prestados", { from, idx, w, to }, () => weightsLater().carriedWeights(from, { idx, w }, to))
-  if (!whole) return ownWeights(mesh, rigObj, moved(carried(to)), B)
+  // Lo que va ceñido gira alrededor de los mismos centros que la piel de debajo
+  if (!whole) return ownWeights(mesh, rigObj, moved(carried(to)), B, { full: like.skin!.full, mid: midwaysOf(like)?.mid })
   const tri = trianglesOf(from, 180), probe = probeOf(tri), step = Math.max(1, Math.floor(to.nv / 400))
   let best: Vec3 = [0, 0, 0], far = Infinity
   for (let v = 0; v < to.nv; v += step) { const p: Vec3 = [to.P[v * 3], to.P[v * 3 + 1], to.P[v * 3 + 2]], n = probe.nearest(p), d = n ? v3.dist(n.point, p) : Infinity; if (d < far) { far = d; best = p } }
   const one = moved(carried(new PolyMesh([...best], [0], [], [], [], [""]))), all = { idx: new Uint16Array(to.nv * 4), w: new Float32Array(to.nv * 4) }
   for (let v = 0; v < to.nv; v++) { all.idx.set(one.idx.subarray(0, 4), v * 4); all.w.set(one.w.subarray(0, 4), v * 4) }
-  return ownWeights(mesh, rigObj, all, B)
+  return ownWeights(mesh, rigObj, all, B, { full: like.skin!.full, mid: midwaysOf(like)?.mid })
 }
 
 /** El vínculo con sus propios pesos después de cambiar la malla o los huesos. null si no se sabe de dónde venían. */
 function ownSkin(base: State, o: Obj, rigObj: Obj): Skin | null {
   const sk = o.skin!, was = base.objects.get(o.id)?.skin?.w === sk.w ? base.objects.get(o.id)! : [...base.objects.values()].find((x) => x.skin?.w === sk.w), bones = base.objects.get(sk.rig)?.rig?.bones ?? rigObj.rig!.bones
   if (!was || neutralMesh(was).nv !== sk.n) return null
-  const mesh = neutralMesh(o), before = neutralMesh(was), own = weightsLater().onBones(sk, bones, rigObj.rig!.bones), { mats: _old, ...rest } = sk, mats = poseMats(rigObj.rig!)
-  return { ...rest, ...(mesh.nv === before.nv && mesh.FV === before.FV ? { idx: own.idx, w: own.w } : weightsLater().carriedWeights(before, own, mesh)), n: mesh.nv, key: bonesKey(rigObj.rig!), shape: shapeKey(o), ...(mats ? { mats } : {}) }
+  const mesh = neutralMesh(o), before = neutralMesh(was), own = weightsLater().onBones(sk, bones, rigObj.rig!.bones), { mats: _old, full, mid, ...rest } = sk, mats = poseMats(rigObj.rig!)
+  return { ...rest, ...(mesh.nv === before.nv && mesh.FV === before.FV ? { idx: own.idx, w: own.w } : weightsLater().carriedWeights(before, own, mesh)), n: mesh.nv, ...(full ? { full: rigObj.rig!.bones.length, ...(mid && own.idx === sk.idx ? { mid } : {}) } : {}), key: bonesKey(rigObj.rig!), shape: shapeKey(o), ...(mats ? { mats } : {}) }
 }
 
 const prints = new WeakMap<PolyMesh, string>()
@@ -288,7 +290,7 @@ export function reconcileSkins(tx: Tx, base: State): void {
     // Un vínculo recién leído no trae firma: vale la de su forma antes del lote
     const shape = shapeKey(o), made = sk.shape ?? (before?.skin === sk ? shapeKey(before) : shape), reshaped = sk.n !== nv || (sk.mode !== "rigid" && made !== shape)
     if (reshaped || sk.key !== bonesKey(rig) || lostBone) {
-      const kept = sk.mode === "own" ? ownSkin(base, o, rigObj) : null, fresh = kept ?? computeSkin(tx.state, o, rigObj, sk.mode === "own" ? "auto" : sk.mode, lostBone ? undefined : sk.bone, sk.smooth, sk.without, true)
+      const kept = sk.mode === "own" ? ownSkin(base, o, rigObj) : null, fresh = kept ?? computeSkin(tx.state, o, rigObj, sk.mode === "own" ? "auto" : sk.mode, lostBone ? undefined : sk.bone, sk.smooth, sk.without, true, !!sk.full)
       tx.update(o.id, { skin: fresh })
       // Con sus pesos de siempre no hay nada que contar
       if (kept) continue

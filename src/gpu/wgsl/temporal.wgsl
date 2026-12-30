@@ -24,6 +24,9 @@ struct Clip {
   // Dónde se guarda cada uno de la ventana: en la historia y en la lista de los limpios. En los dos números que le sobran al primero, lo que dobla la lente
   slots: array<vec4u, 7>,
   seats: array<Seat, 7>,
+  // Las cámaras que no son la de siempre: `gaze` y `piece` de Glass
+  gaze: vec4f,
+  piece: vec4f,
 }
 const C_ORTHO = 1u;
 /// El fondo desenfocado va en la película: se junta con lo demás, como una cosa blanca que da su luz
@@ -40,6 +43,9 @@ const C_CATCH = 32u;
 const C_PICKY = 64u;
 /// Por un vidrio se ve el fondo
 const C_SHEER = 128u;
+/// Un ojo de pez, o la esfera desenrollada
+const C_FISH = 256u;
+const C_ROUND = 512u;
 
 @group(0) @binding(0) var<uniform> C: Clip;
 @group(0) @binding(1) var<storage, read> film: array<f32>;
@@ -116,35 +122,27 @@ fn objAt(at: u32) -> u32 { return hist[at + 5u] & 0xffffu; }
 fn rimAt(at: u32) -> bool { return (hist[at + 5u] & RIM) != 0u; }
 const RIM = 0x10000u;
 
-/// Lente que dobla las rectas (core/eye.ts, `bent` y `unbent`): a dónde va lo que debería caer en `q`, y de dónde viene lo que ha caído en `r`; los dos, en focales
-fn bentBy(b: vec2f, q: vec2f) -> vec2f { let s = dot(q, q); return q * (1.0 + s * (b.x + s * b.y)); }
-fn unbentBy(b: vec2f, p: vec2f) -> vec2f {
-  let r = length(p);
-  if ((b.x == 0.0 && b.y == 0.0) || r < 1e-6) { return p; }
-  var q = r;
-  for (var i = 0; i < 6; i++) { let s = q * q; q -= (q * (1.0 + s * (b.x + s * b.y)) - r) / max(0.05, 1.0 + s * (3.0 * b.x + 5.0 * s * b.y)); }
-  return p * (q / r);
-}
 fn bend() -> vec2f { return bitcast<vec2f>(C.slots[0].zw); }
-/// El rayo que sale por el centro de un píxel, y en cuál cae un punto del mundo (los centros, en números enteros; z: su distancia, negativa detrás)
+/// La cámara de un fotograma de la ventana (lens.wgsl)
+fn glassOf(k: u32) -> Glass {
+  let s = C.seats[k];
+  let kind = select(select(select(L_NORMAL, L_FLAT, (C.flags & C_ORTHO) != 0u), L_FISH, (C.flags & C_FISH) != 0u), L_SPHERE, (C.flags & C_ROUND) != 0u);
+  return Glass(s.eye, s.tanX, s.right, s.tanY, s.up, kind, s.fwd, vec2f(s.shiftX, s.shiftY), bend(), C.gaze, C.piece);
+}
+/// El rayo que sale por el centro de un píxel, y en cuál cae un punto del mundo (los centros, en números enteros; z: su distancia, negativa detrás), visto con el
+/// ojo del píxel `me`
 struct Ray { o: vec3f, d: vec3f }
 fn rayAt(k: u32, p: vec2f) -> Ray {
-  let s = C.seats[k];
-  let u = (p.x + 0.5) / f32(C.width) * 2.0 - 1.0 + s.shiftX;
-  let v = 1.0 - (p.y + 0.5) / f32(C.height) * 2.0 + s.shiftY;
-  let r = unbentBy(bend(), vec2f(s.tanX * u, s.tanY * v));
-  let side = s.right * r.x + s.up * r.y;
-  if ((C.flags & C_ORTHO) != 0u) { return Ray(s.eye + side, s.fwd); }
-  return Ray(s.eye, normalize(s.fwd + side));
+  let c = glassOf(k);
+  let g = (p + 0.5) / vec2f(f32(C.width), f32(C.height));
+  let l = lineOf(c, g, sideOf(c, g));
+  return Ray(l.o, l.d);
 }
-fn seenAt(k: u32, p: vec3f) -> vec3f {
-  let s = C.seats[k];
-  let d = p - s.eye;
-  let z = dot(d, s.fwd);
-  let ortho = (C.flags & C_ORTHO) != 0u;
-  if (!ortho && !(z > 1e-6)) { return vec3f(-9.0, -9.0, -1.0); }
-  let q = bentBy(bend(), vec2f(dot(d, s.right), dot(d, s.up)) / select(z, 1.0, ortho)) / vec2f(s.tanX, s.tanY) - vec2f(s.shiftX, s.shiftY);
-  return vec3f((q.x + 1.0) * 0.5 * f32(C.width) - 0.5, (1.0 - q.y) * 0.5 * f32(C.height) - 0.5, select(length(d), z, ortho));
+fn seenAt(k: u32, p: vec3f, me: vec2f) -> vec3f {
+  let c = glassOf(k);
+  let size = vec2f(f32(C.width), f32(C.height));
+  let v = spotOf(c, p, sideOf(c, (me + 0.5) / size));
+  return vec3f(v.xy * size - 0.5, v.z);
 }
 fn inside(p: vec2f) -> bool { return p.x > -0.5 && p.y > -0.5 && p.x < f32(C.width) - 0.5 && p.y < f32(C.height) - 0.5; }
 fn cellOf(p: vec2f) -> u32 { return u32(round(p.y)) * C.width + u32(round(p.x)); }
@@ -163,6 +161,28 @@ fn leftAt(o: u32) -> vec4f {
   let open = vec3f(film[o + 18u], film[o + 19u], film[o + 20u]);
   if (!(dot(open, vec3f(1.0)) > 1e-9)) { return vec4f(1.0, 1.0, 1.0, 0.0); }
   return vec4f(select(vec3f(1.0), clamp(vec3f(film[o + 15u], film[o + 16u], film[o + 17u]) / max(open, vec3f(1e-9)), vec3f(0.0), vec3f(100.0)), open > vec3f(1e-9)), 1.0);
+}
+
+/// Lo mismo con las pocas muestras de un solo fotograma. Dividir ahí lo que llega por lo que llegaría sale más oscuro y a manchas: se mira la luz que falta, y
+/// contra la media de los de al lado, que sin nada encima es casi igual. Donde no falta nada da 1 justo, sin ruido
+fn fewLeftAt(id: vec2u) -> vec3f {
+  let o = (id.y * C.width + id.x) * FILM_STRIDE;
+  let open = vec3f(film[o + 18u], film[o + 19u], film[o + 20u]);
+  if (!(dot(open, vec3f(1.0)) > 1e-9)) { return vec3f(1.0); }
+  let lost = (open - vec3f(film[o + 15u], film[o + 16u], film[o + 17u])) / samplesAt(id.y * C.width + id.x);
+  var sum = vec3f(0.0);
+  var n = 0.0;
+  for (var y = -4; y <= 4; y += 2) {
+    for (var x = -4; x <= 4; x += 2) {
+      let i = near(vec2f(id), x, y);
+      let e = vec3f(film[i * FILM_STRIDE + 18u], film[i * FILM_STRIDE + 19u], film[i * FILM_STRIDE + 20u]);
+      if (dot(e, vec3f(1.0)) > 1e-9) {
+        sum += e / samplesAt(i);
+        n += 1.0;
+      }
+    }
+  }
+  return vec3f(1.0) - lost / max(sum / n, vec3f(1e-9));
 }
 
 /// Lo que se ve del fondo, y qué parte de ello recoge sombras (w). Como `onlyThere` en src/render/post.ts, con el color hasta 1
@@ -203,9 +223,9 @@ fn note(@builtin(global_invocation_id) id: vec3u) {
       whole = film[cells() * FILM_STRIDE + i * TOUCH_STRIDE + 3u] > S - 0.5;
     }
     if ((C.flags & C_BACK) != 0u) {
-      var left = vec4f(1.0);
-      if ((C.flags & C_FLOOR) != 0u) { left = leftAt(o); }
-      light += max(vec3f(film[o + 22u], film[o + 23u], film[o + 24u]) / S, vec3f(0.0)) * left.xyz;
+      var left = vec3f(1.0);
+      if ((C.flags & C_FLOOR) != 0u) { left = fewLeftAt(id.xy); }
+      light = max(light + max(vec3f(film[o + 22u], film[o + 23u], film[o + 24u]) / S, vec3f(0.0)) * left, vec3f(0.0));
       tint = min(tint + max(0.0, 1.0 - cover), vec3f(1.0));
     }
   } else {
@@ -365,7 +385,7 @@ fn driftAt(i: u32, p: vec2f) -> vec2f {
   let at = cell(C.now, i);
   if (objAt(at) != 0u) { return unpack2x16float(hist[at + C.link]); }
   let r = rayAt(0u, p);
-  let q = seenAt(1u, r.o + r.d * AWAY);
+  let q = seenAt(1u, r.o + r.d * AWAY, p);
   return select(vec2f(LOST), q.xy - p, q.z > 0.0);
 }
 /// Marca los píxeles donde se mezclan dos cosas que se mueven distinto: el rastro de algo que pasa por delante. Lo que hay ahí no es de ninguna de las dos
@@ -563,7 +583,7 @@ fn lookFor(m: Me, k: u32) -> Found {
   var alikeness = 0.0;
   var rank = 0.0;
   let beyond = (m.marks & 2u) != 0u;
-  let v = seenAt(k, m.there);
+  let v = seenAt(k, m.there, m.p);
   // Por la superficie
   let s = follow(m.p, C.own, k);
   if (s.x < LOST * 0.9 && inside(s)) {
@@ -707,7 +727,7 @@ fn compare(m: Me, k: u32) {
   let slot = C.slots[k].x;
   var s = follow(m.p, C.own, k);
   if ((m.marks & 2u) != 0u) {
-    let v = seenAt(k, m.there);
+    let v = seenAt(k, m.there, m.p);
     s = select(vec2f(LOST), v.xy, v.z > 0.0);
   }
   if (m.rim || !inside(s)) { return; }
@@ -852,7 +872,7 @@ fn settle(@builtin(global_invocation_id) id: vec3u) {
       where0 = s;
     }
     if ((m.marks & 2u) != 0u && !(m.rim && best > 0.3)) {
-      let v = seenAt(k, m.there);
+      let v = seenAt(k, m.there, m.p);
       if (v.z > 0.0 && inside(v.xy)) {
         let w = exp(-differs(mine, p, slot, v.xy) / smoothing(at)) * alike(m.slot, p, C.slots[k].x, v.xy);
         if (w > best) {

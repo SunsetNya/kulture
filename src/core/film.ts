@@ -5,7 +5,7 @@ import { type Box, boxGrow, boxSize, boxUnion, boxValid, emptyBox, m4 } from "..
 import { hexToLinear } from "../tex/color.ts"
 import { poseMats, skinnedBy } from "../rig/bind.ts"
 import { applySkin } from "../rig/rig.ts"
-import { type Material, type Obj, type State, descendants, hasMorphs, isShown, letPosesGo, neutralMesh, worldBox, worldMatrix } from "./doc.ts"
+import { flexed, type Material, type Obj, type State, descendants, hasMorphs, isShown, letPosesGo, neutralMesh, worldBox, worldMatrix } from "./doc.ts"
 import { frameAt } from "./flow.ts"
 import { shapedBy } from "./live.ts"
 import { nowIn } from "./take.ts"
@@ -56,7 +56,7 @@ const SOME = 600
  * medio en cada fotograma eran ocho segundos y medio giga. `few`: los que se han elegido ya de cada una.
  */
 function roomOf(s: State, o: Obj, few: Few): Box {
-  const sk = o.skin, mesh = neutralMesh(o)
+  const sk = o.skin?.mats ? flexed(o) : o.skin, mesh = neutralMesh(o)
   if (!sk?.mats || sk.n !== mesh.nv || sk.n < 2 * SOME) return worldBox(s, o)
   // Las tres cosas: la bota izquierda y la derecha comparten los pesos, y no los huesos
   const key = [mesh.P, sk.idx, sk.w].map(gid).join()

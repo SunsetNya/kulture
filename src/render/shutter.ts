@@ -9,7 +9,7 @@ import { type Box, type Mat4, type Vec3, boxGrow, boxSize, emptyBox, m4, v3 } fr
 import { extreme } from "../mesh/extremes.ts"
 import type { TriBuffers } from "../mesh/mesh.ts"
 import { type Obj, type State, evaluatedMesh, shownTriangles, worldBox, worldMatrix } from "../core/doc.ts"
-import { type Eye, orthoHalf } from "../core/eye.ts"
+import { type Eye, leveled, orthoHalf } from "../core/eye.ts"
 import { lensTangents } from "../core/scene.ts"
 import { heldAs } from "../core/time.ts"
 import { type Quat, qconj, qfromAxes, qmul, qrot, qslerp } from "../rig/rig.ts"
@@ -191,10 +191,11 @@ export function watch(state: State, { from, to, at, eye }: Shutter, warnings: st
           const c = moment(i).objects.get(camId!)!.camera!
           return c.ortho ? orthoHalf(c.ortho, aspect) : lensTangents(c.lens, aspect)
         }
-        const a = span(0), b = span(LAST)
+        const a = span(0), b = span(LAST), c = moment(0).objects.get(camId!)!.camera!, level = !!c.upright && !c.ortho && !c.fisheye
         seat.forEach((w, i) => {
           const u = i / LAST, l = at ? span(i) : { tanX: a.tanX + u * (b.tanX - a.tanX), tanY: a.tanY + u * (b.tanY - a.tanY) }
-          camera!.set([w[12], w[13], w[14], l.tanX, ...v3.norm([w[0], w[1], w[2]]), l.tanY, ...v3.norm([w[4], w[5], w[6]]), 0, ...v3.norm([-w[8], -w[9], -w[10]]), 0], i * CAMERA_STRIDE)
+          const own = { right: v3.norm([w[0], w[1], w[2]]), up: v3.norm([w[4], w[5], w[6]]), forward: v3.norm([-w[8], -w[9], -w[10]]) }, { right, up, forward } = level ? leveled(own) : own
+          camera!.set([w[12], w[13], w[14], l.tanX, ...right, l.tanY, ...up, 0, ...forward, 0], i * CAMERA_STRIDE)
         })
       } else if (!camId && eye) {
         camera = new Float64Array(KEYS * CAMERA_STRIDE)

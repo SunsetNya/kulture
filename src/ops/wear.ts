@@ -1,6 +1,7 @@
 // Vestir a alguien: camisetas, pantalones, faldas, vestidos, chaquetas, calcetines y guantes a la medida de su cuerpo. La tela cae y hace sus
 // arrugas; después sigue a su esqueleto, y la piel de debajo se aparta un poco para no asomar.
 
+import { sharedOut } from "../rig/midway.ts"
 import { DEG, type Mat4, type Vec3, boxCenter, boxGrow, emptyBox, m4, r3, v3 } from "../math/vec.ts"
 import { type Tx, defineOp } from "../core/ops.ts"
 import { S } from "../core/schema.ts"
@@ -239,7 +240,7 @@ defineOp({
     const out = thicken(fine.mesh, fine.x, thick * k), rest = out.mesh, half = fine.mesh.nv, twice = Math.round(rest.nv / half), weights: Weights = { idx: new Uint16Array(rest.nv * 4), w: new Float32Array(rest.nv * 4) }
     for (let i = 0; i < twice; i++) weights.idx.set(soft.idx, i * half * 4), weights.w.set(soft.w, i * half * 4)
     tx.update(o.id, { mesh: rest })
-    tx.update(o.id, { skin: ownWeights(tx.obj(o.id), rigObj, weights, m4.identity()), pattern: { P: Array.from(out.pattern, (v) => v * k), FV: rest.FV } })
+    tx.update(o.id, { skin: ownWeights(tx.obj(o.id), rigObj, weights, m4.identity(), skins.every((x) => tx.obj(x.id).skin?.full) ? { full: 1, mid: sharedOut(body.withPositions(Array.from(body.P, (v) => v * k)), own, rigObj.rig.bones.length, m4.identity())?.mid } : {}), pattern: { P: Array.from(out.pattern, (v) => v * k), FV: rest.FV } })
     if (p.tuck) tuck(tx, skins, fine.mesh.withPositions(Array.from(fine.x, (v) => v / k)), o.id, k, Math.min(0.007, 0.5 * off))
     if (stretch > 0.08) tx.warnings.push(`"${o.id}" le queda pequeña: tira un ${Math.round(stretch * 100)} %. Prueba con fit: "loose".`)
     tx.focus(o.id)

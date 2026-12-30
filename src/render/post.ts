@@ -1,7 +1,7 @@
 // El revelado: de la película (sumas de luz por píxel) a la imagen que se ve. Exposición, curva de tono, filtro
 // de ruido, fondo, sombras del suelo, resplandor, viñeta y números para que una IA juzgue la imagen sin mirarla.
 
-import { unbent } from "../core/eye.ts"
+import { lineOf } from "./lens.ts"
 import { hexToLinear, srgbToLinear } from "../tex/color.ts"
 import { own, room, scratch, share, still } from "../side/pool.ts"
 import { COUNTS, type Level, type Print, SUMS, haloRows, printRows, sampleAt, seatOf, shrinkAcross, shrinkDown, spreadRows } from "./darkroom.ts"
@@ -33,6 +33,18 @@ export function createFilm(width: number, height: number, shared = false, backgr
     ...(adapts ? { ended: buffer(Uint16Array, n, shared) } : {}),
     ...(picky ? { seen: buffer(Float32Array, n * SEEN_STRIDE, shared) } : {}),
   }
+}
+
+/** Lo que solo hace falta si algo sale distinto (un fotograma limpio trazado con la tarjeta no lo mira): se reserva cuando alguien lo toque. A 2169 × 1300 son 240 MB. */
+const SELDOM = ["colorA", "colorB", "albedo", "normal", "lum2", "shadowNum", "shadowDen", "objId"] as const
+export function lightFilm(width: number, height: number, background = false): Film {
+  const n = width * height, film = { width, height, slim: true, depth: buffer(Float32Array, n, true), alpha: buffer(Float32Array, n, true), ...(background ? { bg: buffer(Float32Array, n * 3, true) } : {}) }
+  for (const k of SELDOM) Object.defineProperty(film, k, { configurable: true, enumerable: true, get() {
+    const value = k === "objId" ? buffer(Uint16Array, n, true) : buffer(Float32Array, k === "lum2" ? n : n * 3, true)
+    Object.defineProperty(film, k, { value, enumerable: true, writable: true, configurable: true })
+    return value
+  } })
+  return film as unknown as Film
 }
 
 const lum = (r: number, g: number, b: number) => 0.2126 * r + 0.7152 * g + 0.0722 * b
@@ -302,7 +314,7 @@ function developed(film: Film, samples: number, s: DevelopSettings, clean?: Clea
   const bg = new Float64Array(3), [top, bottom] = gradient ? ends(s.background as { top: string; bottom: string }) : [new Float64Array(3), new Float64Array(3)]
   if (!gradient && !transparent && !useEnv && typeof s.background === "string") hexToLinear(s.background, bg)
   const print: Print = {
-    w, h, S, alpha: film.alpha, colorA: film.colorA, colorB: film.colorB, light, halo: around, shade, bloom, vignette, tone: s.tone, gain: Math.pow(2, ev), look,
+    w, h, S, alpha: film.alpha, ...(film.slim ? { colorA: light, colorB: light } : { colorA: film.colorA, colorB: film.colorB }), light, halo: around, shade, bloom, vignette, tone: s.tone, gain: Math.pow(2, ev), look,
     transparent, gradient, useEnv, mixed: !!s.haze && !useEnv && !s.backdrop, bg, backdrop: s.backdrop ?? null, top, bottom, crop: s.camera?.crop ?? null,
     rgba: room(Uint8Array, n * 4, false), deep: sixteen ? room(Uint16Array, n * 4, false) : null, hist: room(Uint32Array, 256), counts: room(Int32Array, COUNTS), sums: room(Float64Array, h * SUMS), reach: room(Int32Array, h * 2, false),
   }
@@ -425,8 +437,9 @@ function addEnvironment(light: Float32Array, film: Film, S: number, s: DevelopSe
     }
     return
   }
-  const env = makeEnv(s.env!, s.envMap ?? null, false), cam = s.camera!, sun = s.sun
+  const env = makeEnv(s.env!, s.envMap ?? null, false, (2 * s.camera!.tanX) / w), cam = s.camera!, sun = s.sun
   const c = new Float64Array(3)
+  const line = new Float64Array(6)
   // Medio píxel de ángulo, para que el borde del disco del sol no salga a escalones
   const soft = cam.ortho ? 1e-3 : cam.tanX / w
   const sunA = sun ? Math.acos(sun.cos) : 0
@@ -434,16 +447,8 @@ function addEnvironment(light: Float32Array, film: Film, S: number, s: DevelopSe
     for (let x = 0; x < w; x++) {
       const i = y * w + x, miss = 1 - film.alpha[i] / S
       if (!(miss > 0)) continue
-      // En ortográfica todos los píxeles miran en la misma dirección
-      const u = cam.ortho ? 0 : ((x + 0.5) / w) * 2 - 1 + (cam.crop?.x ?? 0), v = cam.ortho ? 0 : 1 - ((y + 0.5) / h) * 2 + (cam.crop?.y ?? 0)
-      const k = unbent(cam.bend, (cam.tanX * u) ** 2 + (cam.tanY * v) ** 2), px = cam.tanX * u * k, py = cam.tanY * v * k
-      let dx = cam.forward[0] + cam.right[0] * px + cam.up[0] * py
-      let dy = cam.forward[1] + cam.right[1] * px + cam.up[1] * py
-      let dz = cam.forward[2] + cam.right[2] * px + cam.up[2] * py
-      const l = Math.sqrt(dx * dx + dy * dy + dz * dz)
-      dx /= l
-      dy /= l
-      dz /= l
+      lineOf(cam, (x + 0.5) / w, (y + 0.5) / h, 0, line)
+      const dx = line[3], dy = line[4], dz = line[5]
       skyFrom(s.aerial, env, cam.eye[0], cam.eye[1], cam.eye[2], dx, dy, dz, c)
       if (sun) {
         const ex = dx - sun.dir[0], ey = dy - sun.dir[1], ez = dz - sun.dir[2], a = Math.sqrt(ex * ex + ey * ey + ez * ez)

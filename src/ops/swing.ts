@@ -1,5 +1,6 @@
 // Lo que cuelga y va detrás del personaje: coletas, colas, orejas, antenas. Se calcula una vez sobre lo que ya hace y queda como una animación que se suma.
 
+import { Field, forcesFor, windy } from "../core/force.ts"
 import { r3 } from "../math/vec.ts"
 import { rigObject } from "./rig.ts"
 import { type Tx, defineOp } from "../core/ops.ts"
@@ -50,8 +51,8 @@ defineOp({
     const state = tx.state, long = timeLength(state), end = p.end ?? Math.max(long, p.start) + 1.5
     if (end <= p.start) throw new KultureError("bad_params", "Tiene que acabar después de empezar.", { path: "end" })
     if (end - p.start > 120) throw new KultureError("bad_params", `Son ${r3(end - p.start)} segundos (máximo 120).`, { path: "end" })
-    if (!(long > 0)) tx.warnings.push(`En la escena no se mueve nada todavía: "${id}" se queda quieto, y lo que cuelga también. Anímalo y repite anim.swing.`)
-    const count = Math.ceil((end - p.start) * FPS) + 1, r = swing(bones, chain, count, 1 / FPS, (k) => momentOf(state, id, p.start + k / FPS), how, p.through ? null : fleshOf(state, tx.obj(id), chain.map((n) => names.indexOf(n))))
+    if (!(long > 0) && !windy(state.objects)) tx.warnings.push(`En la escena no se mueve nada todavía: "${id}" se queda quieto, y lo que cuelga también. Anímalo y repite anim.swing.`)
+    const forces = forcesFor(state, id, p.start, end - p.start), count = Math.ceil((end - p.start) * FPS) + 1, r = swing(bones, chain, count, 1 / FPS, (k) => momentOf(state, id, p.start + k / FPS), how, p.through ? null : fleshOf(state, tx.obj(id), chain.map((n) => names.indexOf(n))), forces && new Field(forces))
     const same = (a: Quat, b: Quat): boolean => Math.abs(a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]) > 1 - 1e-9
     // Solo los huesos que se mueven, y sin claves que no digan nada
     const alive = chain.filter((b) => r.deltas.some((d) => !same(d.get(b) ?? QI, QI))), round = (q: Quat): Quat => q.map((v) => Math.round(v * 1e5) / 1e5 || 0) as unknown as Quat

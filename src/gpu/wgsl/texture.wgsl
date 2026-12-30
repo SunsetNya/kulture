@@ -346,6 +346,8 @@ const OP_SPOT = 18u;
 const OP_EDGES_AT = 19u; // la de los cantos, ya sumada
 const OP_CELLS_DOTS = 20u;
 const OP_MARK = 21u;
+const OP_PLACE = 22u; // una coordenada, para una cuenta
+const OP_TAKE = 23u;
 const OP_AND = 32u; // de aquí en adelante trabajan sobre la pila
 const OP_OR = 33u;
 const OP_NOT = 34u;
@@ -354,9 +356,15 @@ const OP_SMOOTH = 36u;
 const OP_POWER = 37u;
 const OP_FADE = 38u;
 const OP_GATE = 39u; // si lo de arriba de la pila ya es 0, se salta lo que falta de su producto
+const OP_DEED = 40u; // una instrucción de una cuenta
+const OP_KEEP = 41u;
+const OP_UNIT = 42u;
+const OP_STASH = 43u;
 
 // Pila de resultados a medias. Con 8 huecos caben recetas de 8 niveles; encode.ts rechaza las más hondas.
 var<private> stk: array<f32, 8>;
+/// Lo que una cuenta calcula una vez y usa varias
+var<private> kept: array<f32, 16>;
 
 /// Una hoja del árbol: el campo de la instrucción en `a` (parámetros a partir de a)
 fn leaf(op: u32, a: u32, p: vec3f, n: vec3f, tri: u32, lod: u32) -> f32 {
@@ -492,6 +500,8 @@ fn leaf(op: u32, a: u32, p: vec3f, n: vec3f, tri: u32, lod: u32) -> f32 {
       let e = data[data[a] + tri];
       return dot(vec3f(f32(e & 1023u), f32((e >> 10u) & 1023u), f32((e >> 20u) & 1023u)), BARY) / 1023.0;
     }
+    case OP_PLACE: { let k = data[a]; return select(n[min(k, 5u) - min(k, 3u)], p[min(k, 2u)], k < 3u); }
+    case OP_TAKE: { return kept[data[a] & 15u]; }
     case OP_IMAGE: {
       let ch = data[a + 1u];
       let cover = photoHere(data[a], p, n, tri, select(WANT_COLOR, WANT_DATA, ch >= 2u && ch <= 4u));
@@ -509,6 +519,65 @@ fn photoHere(ph: u32, q: vec3f, n: vec3f, tri: u32, want: u32) -> f32 {
   if (!PHOTOS) { return 0.0; }
   let own = data[ph + 6u] > 3u;
   return samplePhoto(ph, select(q, G0, own), select(n, vec3f(n[frAxis.x], n[frAxis.y], n[frAxis.z]), PIECE != 0u && !own), tri, want);
+}
+
+/// Lo que da una instrucción de una cuenta: las mismas, en el mismo orden y con los mismos arreglos que `done` en src/tex/reckon.ts
+fn deed(d: u32, a: f32, b: f32, c: f32) -> f32 {
+  switch (d) {
+    case 0u: { return -a; }
+    case 1u: { return select(0.0, 1.0, a == 0.0); }
+    case 2u: { return abs(a); }
+    case 3u: { return sin(a); }
+    case 4u: { return cos(a); }
+    case 5u: { return clamp(tan(a), -1e6, 1e6); }
+    case 6u: { return asin(clamp(a, -1.0, 1.0)); }
+    case 7u: { return acos(clamp(a, -1.0, 1.0)); }
+    case 8u: { return atan(a); }
+    case 9u: { return sqrt(max(a, 0.0)); }
+    case 10u: { return exp(min(a, 60.0)); }
+    case 11u: { return log(max(a, 1e-20)); }
+    case 12u: { return floor(a); }
+    case 13u: { return ceil(a); }
+    case 14u: { return floor(a + 0.5); }
+    case 15u: { return a - floor(a); }
+    case 16u: { return sign(a); }
+    case 17u: { return a + b; }
+    case 18u: { return a - b; }
+    case 19u: { return a * b; }
+    case 20u: { return select(a / b, 0.0, b == 0.0); }
+    case 21u: { return select(a - b * floor(a / b), 0.0, b == 0.0); }
+    case 22u: {
+      if (a < 0.0) { return select(0.0, select(1.0, -1.0, (i32(b) & 1) != 0) * min(pow(-a, b), 1e30), b == round(b)); }
+      return select(min(pow(a, b), 1e30), 1.0, a == 0.0 && b <= 0.0);
+    }
+    case 23u: { return min(a, b); }
+    case 24u: { return max(a, b); }
+    case 25u: { return select(atan2(a, b), 0.0, a == 0.0 && b == 0.0); }
+    case 26u: { return select(0.0, 1.0, a < b); }
+    case 27u: { return select(0.0, 1.0, a <= b); }
+    case 28u: { return select(0.0, 1.0, a == b); }
+    case 29u: { return select(1.0, 0.0, b < a); }
+    case 30u: { return max(b, min(c, a)); }
+    case 31u: { return a + (b - a) * c; }
+    case 32u: {
+      if (a == b) { return select(1.0, 0.0, c < a); }
+      let t = clamp((c - a) / (b - a), 0.0, 1.0);
+      return t * t * (3.0 - 2.0 * t);
+    }
+    case 33u: { return select(c, b, a != 0.0); }
+    case 34u: { return noise3(vec3f(a, b, c), 1u); }
+    default: { return f32(hashIJK(vec3i(floor(vec3f(a, b, c)))) >> 8u) / 16777216.0; }
+  }
+}
+/// El de hashU32 (src/tex/noise.ts)
+fn hashIJK(q: vec3i) -> u32 {
+  let u = bitcast<vec3u>(q);
+  var h = (u.x * 0x9e3779b1u) ^ (u.y * 0x85ebca6bu) ^ (u.z * 0xc2b2ae35u);
+  h ^= h >> 16u;
+  h *= 0x7feb352du;
+  h ^= h >> 15u;
+  h *= 0x846ca68bu;
+  return h ^ (h >> 16u);
 }
 
 fn evalMask(start: u32, end: u32, p: vec3f, n: vec3f, tri: u32, lod: u32) -> f32 {
@@ -547,6 +616,15 @@ fn evalMask(start: u32, end: u32, p: vec3f, n: vec3f, tri: u32, lod: u32) -> f32
       case OP_GATE: { if (stk[(sp - 1u) & 7u] <= 0.0) { pc += data[a]; } }
       case OP_FADE: { stk[(sp - 1u) & 7u] = mix(stk[(sp - 1u) & 7u], F(a), clamp(FK - 0.5, 0.0, 1.0)); }
       case OP_SMOOTH: { stk[(sp - 1u) & 7u] = smoothT(F(a), F(a + 1u), stk[(sp - 1u) & 7u]); }
+      case OP_DEED: {
+        let d = data[a];
+        sp -= select(select(3u, 2u, d < 30u), 1u, d < 17u);
+        stk[sp & 7u] = deed(d, stk[sp & 7u], stk[(sp + 1u) & 7u], stk[(sp + 2u) & 7u]);
+        sp++;
+      }
+      case OP_KEEP: { kept[data[a] & 15u] = stk[(sp - 1u) & 7u]; }
+      case OP_STASH: { sp--; kept[data[a] & 15u] = stk[sp & 7u]; }
+      case OP_UNIT: { stk[(sp - 1u) & 7u] = clamp(stk[(sp - 1u) & 7u], 0.0, 1.0); }
       default: { stk[(sp - 1u) & 7u] = pow(max(stk[(sp - 1u) & 7u], 0.0), F(a)); }
     }
   }

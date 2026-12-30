@@ -210,7 +210,7 @@ export type Split = { /** Las muestras que lleva cada punto. */ samples: number;
  * después, si algo se mueve. `camera`: la cámara, si es una de la escena.
  */
 export function splitting(wanted: Wanted, scene: PackedScene, state: State, size: { width: number; height: number }, camera: string | null, around: { before: State; after: State } | null): { parts: NonNullable<PackedScene["parts"]>; finish: NonNullable<RenderOptions["finish"]> } {
-  const { lists, names } = materialsIn(state, scene.objects), ids = scene.objects.map((o) => o.id), c = scene.camera, eye: Eye = { eye: c.eye, right: c.right, up: c.up, forward: c.forward, tanX: c.tanX / (c.crop?.w ?? 1), tanY: c.tanY / (c.crop?.h ?? 1), ortho: c.ortho, ...(c.bend ? { bend: c.bend } : {}) }
+  const { lists, names } = materialsIn(state, scene.objects), ids = scene.objects.map((o) => o.id), c = scene.camera, eye: Eye = { eye: c.eye, right: c.right, up: c.up, forward: c.forward, tanX: c.tanX / (c.crop?.w ?? 1), tanY: c.tanY / (c.crop?.h ?? 1), ortho: c.ortho, ...(c.bend ? { bend: c.bend } : {}), ...(c.shift ? { shift: c.shift } : {}), ...(c.fish ? { fish: c.fish } : {}) }
   if (wanted.passes.has("mist") && !wanted.mist) wanted = { ...wanted, mist: reachOf(state, c.eye) }
   const from = (s: State | undefined): Eye => { const o = camera ? s?.objects.get(camera) : undefined; return o?.camera ? eyeOf(s!, o, size.width / size.height) : eye }
   const sight: Sight = { state, before: around?.before ?? null, after: around?.after ?? null, eye, eyeBefore: from(around?.before), eyeAfter: from(around?.after), ...size }

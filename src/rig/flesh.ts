@@ -10,9 +10,9 @@ import { type Quat, evalPose, qconj, qmul, qrot } from "./rig.ts"
 type Posed = ReturnType<typeof evalPose>
 /** El trozo de piel que manda un hueso, y la bola que lo encierra. Su árbol se hace la primera vez que algo se le acerca: casi ninguno llega a hacer falta. */
 type Part = { readonly bone: number; readonly skin: () => Collider; readonly mid: Vec3; readonly far: number }
-export type Flesh = { readonly parts: readonly Part[]; readonly rests: Posed; /** Lo que cada punta que cuelga guarda de distancia; cero, la que ya nace metida en el cuerpo. */ readonly keep: readonly number[]; /** Hasta qué hondura se saca a un punto. */ readonly reach: number }
+export type Flesh = { readonly parts: readonly Part[]; readonly rests: Posed; /** Lo que cada punta que cuelga guarda de distancia; cero, la que ya nace metida en el cuerpo. */ readonly keep: readonly number[]; /** Lo que ya hay en reposo a lo largo de cada hueso, en GAPS sitios: uno que rodea un cráneo pasa más cerca por el medio que por la punta, y ahí no hay que separarlo más de lo que está. */ readonly gaps: readonly (readonly number[])[]; /** Hasta qué hondura se saca a un punto. */ readonly reach: number }
 
-const tmp = new Float64Array(6)
+const tmp = new Float64Array(6), GAPS = 6
 /** Lo más cerca que está un punto (en reposo, en los ejes del esqueleto) de un trozo de piel: por dónde y hacia dónde. Dentro, en negativo. */
 function touch({ skin, mid, far }: Part, p: Vec3, reach: number): { d: number; at: Vec3; n: Vec3 } | null {
   if (v3.dist(p, mid) > far + reach || !nearestOf(skin(), p[0], p[1], p[2], reach, tmp, 0)) return null
@@ -26,7 +26,8 @@ export function fleshOf(state: State, rig: Obj, chain: readonly number[]): Flesh
   let lo: Vec3 = [Infinity, Infinity, Infinity], hi: Vec3 = [-Infinity, -Infinity, -Infinity]
   for (const o of state.objects.values()) {
     const sk = o.skin
-    if (!sk || sk.rig !== rig.id || !o.visible) continue
+    // Las hebras no paran nada, ni a sí mismas: la raíz de una melena va con la cabeza y la habría empujado a ella
+    if (!sk || sk.rig !== rig.id || !o.visible || o.tags.includes("strands")) continue
     const m = neutralMesh(o)
     if (sk.n !== m.nv) continue
     const B = [...sk.bind], P = new Array<number>(m.nv * 3), boss = new Int32Array(m.nv)
@@ -58,16 +59,18 @@ export function fleshOf(state: State, rig: Obj, chain: readonly number[]): Flesh
     // Si en reposo ya va pegada, que siga igual de pegada
     return near <= 0 ? 0 : Math.min(thick, near)
   })
+  const gaps = chain.map((i, k) => Array.from({ length: GAPS }, (_, c) => { const p = v3.lerp(rests.head[i], rests.tail[i], (c + 1) / GAPS); let near = keep[k]; for (const part of parts) { const t = touch(part, p, look); if (t) near = Math.min(near, t.d) } return near }))
   // Solo se mira junto a la piel: en cada paso se avanza poco, y así sale por donde ha entrado y no por el otro lado
-  return keep.some((v) => v > 0) ? { parts, rests, keep, reach: Math.max(...keep) + 0.015 * size } : null
+  return keep.some((v) => v > 0) ? { parts, rests, keep, gaps, reach: Math.max(...keep) + 0.015 * size } : null
 }
 /** Un punto que cuelga, en los ejes del esqueleto con su pose `now`: si se ha metido en el cuerpo, por dónde sale y hacia dónde mira ahí la piel. */
-export function pushedOut({ parts, rests, keep, reach }: Flesh, now: Posed, k: number, point: Vec3): { p: Vec3; n: Vec3 } | null {
+export function pushedOut({ parts, rests, keep, gaps, reach }: Flesh, now: Posed, k: number, point: Vec3, u = 1): { p: Vec3; n: Vec3 } | null {
   if (!(keep[k] > 0)) return null
+  const x = Math.min(GAPS - 1, Math.max(0, u * GAPS - 1)), c = Math.floor(x), far = gaps[k][c] + ((gaps[k][c + 1] ?? gaps[k][c]) - gaps[k][c]) * (x - c)
   let p = point, n: Vec3 | null = null
   for (const part of parts) {
     const { bone } = part, turn: Quat = qmul(now.q[bone], qconj(rests.q[bone])), own = v3.add(rests.head[bone], qrot(qconj(turn), v3.sub(p, now.head[bone]))), t = touch(part, own, reach)
-    if (t && t.d < keep[k]) { n = qrot(turn, t.n); p = v3.add(now.head[bone], qrot(turn, v3.sub(v3.add(t.at, v3.scale(t.n, keep[k])), rests.head[bone]))) }
+    if (t && t.d < far) { n = qrot(turn, t.n); p = v3.add(now.head[bone], qrot(turn, v3.sub(v3.add(t.at, v3.scale(t.n, far)), rests.head[bone]))) }
   }
   return n && { p, n }
 }

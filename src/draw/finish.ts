@@ -162,19 +162,19 @@ function reachOf(state: State, camera: PackedCamera, names: readonly string[], p
 
 /** El sitio de la imagen entera donde cae un objeto. null: detrás de la cámara. */
 function seat(state: State, camera: PackedCamera, name: string, path: string): readonly [number, number] | null {
-  const o = state.objects.get(idOf(state.objects, name)), { eye, forward, right, up, crop } = camera
+  const o = state.objects.get(idOf(state.objects, name)), { eye, forward, right, up, crop } = camera, [sx, sy] = camera.shift ?? [0, 0]
   if (!o) throw new KultureError("not_found", `No existe "${name}", de donde tenía que venir la luz.`, { path, hint: `\`from\` es [x, y] en la imagen, de 0 a 1, o el id de un objeto.${suggest(name, [...state.objects.keys()])}` })
   const { min, max } = boxOf(state, o), d = min[0] <= max[0] ? eye.map((e, c) => (min[c] + max[c]) / 2 - e) : null
   if (!d) throw new KultureError("bad_params", `"${name}" no ocupa ningún sitio.`, { path, hint: "`from` es [x, y] en la imagen, de 0 a 1, o el id de un objeto con forma." })
   const along = (a: readonly number[]): number => d[0] * a[0] + d[1] * a[1] + d[2] * a[2], z = camera.ortho ? 1 : along(forward)
-  return along(forward) <= 0 ? null : [0.5 + (0.5 * along(right) * (crop?.w ?? 1)) / z / camera.tanX, 0.5 - (0.5 * along(up) * (crop?.h ?? 1)) / z / camera.tanY]
+  return along(forward) <= 0 ? null : [0.5 + (0.5 * along(right) * (crop?.w ?? 1)) / z / camera.tanX - sx / 2, 0.5 - (0.5 * along(up) * (crop?.h ?? 1)) / z / camera.tanY + sy / 2]
 }
 
 /** Dónde cae en la imagen algo que está en el cielo, en esa dirección. null: detrás. `fisheye`: grados de alto de un ojo de pez; 0, la lente de siempre. */
-export function onSky(to: Vec3, fisheye: number, { forward, right, up, tanX, tanY, crop }: PackedCamera): readonly [number, number] | null {
+export function onSky(to: Vec3, fisheye: number, { forward, right, up, tanX, tanY, crop, shift }: PackedCamera): readonly [number, number] | null {
   const along = (a: readonly number[]): number => to[0] * a[0] + to[1] * a[1] + to[2] * a[2], z = along(forward), x = along(right), y = along(up), wide = tanX / (crop?.w ?? 1), high = tanY / (crop?.h ?? 1)
   if (fisheye > 0) { const r = Math.hypot(x, y) || 1e-9, a = Math.atan2(r, z) / ((fisheye * Math.PI) / 360); return [0.5 + (0.5 * a * x * high) / r / wide, 0.5 - (0.5 * a * y) / r] }
-  return z <= 0 ? null : [0.5 + (0.5 * x) / z / wide, 0.5 - (0.5 * y) / z / high]
+  return z <= 0 ? null : [0.5 + (0.5 * x) / z / wide - (shift?.[0] ?? 0) / 2, 0.5 - (0.5 * y) / z / high + (shift?.[1] ?? 0) / 2]
 }
 /** Entiende un acabado para esta cámara. null: no hay nada que hacer, y la imagen sale como si no se hubiera pedido. `bloom`: el de la escena. */
 export function lookOf(f: Finish | null | undefined, state: State, camera: PackedCamera, bloom: number, path = "drawn.finish", sun: { to: Vec3; fisheye: number } | null = null): Look | null {

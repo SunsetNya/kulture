@@ -271,7 +271,7 @@ test("los módulos del visor encajan: nada pide un elemento, un icono o una func
   // Un nombre repetido o una coma de menos dejan la página en blanco, y aquí no hay compilador
   for (const f of files) { const r = spawnSync(process.execPath, ["--check", join(viewer, "js", f)], { encoding: "utf8" }); assert.equal(r.status, 0, `${f}: ${r.stderr}`) }
 
-  const exported = Object.fromEntries(files.map((f) => [f, new Set([...all(code[f], /^export (?:async )?(?:function|const|let) ([\w$]+)/gm), ...all(code[f], /^export \{ (.+) \}/gm).flatMap((l) => l.split(", "))])]))
+  const exported = Object.fromEntries(files.map((f) => [f, new Set([...all(code[f], /^export (?:async )?(?:function|const|let|class) ([\w$]+)/gm), ...all(code[f], /^export \{ (.+) \}/gm).flatMap((l) => l.split(", "))])]))
   for (const [file, text] of Object.entries(code))
     for (const m of text.matchAll(/import \{([^}]+)\} from "\.\/([\w.-]+)"/g)) {
       assert.ok(exported[m[2]], `${file} importa ${m[2]}`)

@@ -604,6 +604,15 @@ export function smoothShare(cos: number, smoothAngle: number, limit: number): nu
 }
 
 /**
+ * Una cara plana y grande con un canto matado: la tira del canto, por estrecha que sea, tuerce la luz de los bordes de la cara, y en algo pulido se ven abanicos.
+ * Donde lo plano (las caras que miran a lo mismo que la mayor) es más del doble que todo lo demás de alrededor, cuenta de más, y cuanto más domina, más: en un canto
+ * de verdad acaba mandando del todo. Devuelve lo que hay que sumarle. `flat`: su superficie; `rest`: la de las demás.
+ */
+export const flatPull = (flat: number, rest: number): number => (flat > 2 * rest && rest > 0 ? flat * (flat / rest - 2) ** 2 : 0)
+/** Dos caras que miran a lo mismo. */
+export const LEVEL = 1 - 1e-6
+
+/**
  * Hacia dónde mira cada esquina de cada cara (tres números por esquina, en el orden de FV): la media, según su área, de las caras que rodean su
  * vértice y forman con la suya un ángulo de hasta `smoothAngle` grados, sin contar las que se doblan sobre ella (FOLD); o lo que lleve apuntado.
  */
@@ -621,16 +630,28 @@ export function cornerNormals(mesh: PolyMesh, smoothAngle: number): Float32Array
         nz = soft![k * 3 + 2]
       } else {
         const vi = FV[k]
+        let sum = 0, big = 0, at = f
         for (let j = vfOff[vi]; j < vfOff[vi + 1]; j++) {
           const g = vfList[j]
           const gx = FN[g * 3], gy = FN[g * 3 + 1], gz = FN[g * 3 + 2]
           const share = g === f ? 1 : smoothShare(fx * gx + fy * gy + fz * gz, smoothAngle, cosLimit)
           if (share > 0) {
             const w = areas[g] * share
+            sum += w
+            if (w > big) (big = w), (at = g)
             nx += gx * w
             ny += gy * w
             nz += gz * w
           }
+        }
+        if (big > 0.3 * sum && big < sum) {
+          const bx = FN[at * 3], by = FN[at * 3 + 1], bz = FN[at * 3 + 2]
+          let flat = 0
+          for (let j = vfOff[vi]; j < vfOff[vi + 1]; j++) { const g = vfList[j], h = g * 3; if (FN[h] * bx + FN[h + 1] * by + FN[h + 2] * bz > LEVEL) flat += areas[g] * (g === f ? 1 : smoothShare(fx * FN[h] + fy * FN[h + 1] + fz * FN[h + 2], smoothAngle, cosLimit)) }
+          const p = flatPull(flat, sum - flat)
+          nx += bx * p
+          ny += by * p
+          nz += bz * p
         }
         const l = Math.sqrt(nx * nx + ny * ny + nz * nz)
         if (l > 1e-12) {
@@ -687,12 +708,26 @@ function cornersOf(mesh: PolyMesh, smoothAngle: number, apart?: Uint32Array): { 
       }
     }
     if (even) {
-      let x = 0, y = 0, z = 0
+      let x = 0, y = 0, z = 0, sum = 0, big = 0, most = a
       for (let i = a; i < b; i++) {
         const g = of[i] * 3, w = W[of[i]]
         x += FN[g] * w
         y += FN[g + 1] * w
         z += FN[g + 2] * w
+        sum += w
+        if (w > big) {
+          big = w
+          most = i
+        }
+      }
+      if (big > 0.3 * sum && big < sum) {
+        const o = of[most] * 3, bx = FN[o], by = FN[o + 1], bz = FN[o + 2]
+        let flat = 0
+        for (let i = a; i < b; i++) { const g = of[i] * 3; if (FN[g] * bx + FN[g + 1] * by + FN[g + 2] * bz > LEVEL) flat += W[of[i]] }
+        const p = flatPull(flat, sum - flat)
+        x += bx * p
+        y += by * p
+        z += bz * p
       }
       const l = Math.sqrt(x * x + y * y + z * z)
       if (l > 1e-12) {
@@ -716,6 +751,7 @@ function cornersOf(mesh: PolyMesh, smoothAngle: number, apart?: Uint32Array): { 
         z = soft[k * 3 + 2]
       } else if (smooth) {
         x = y = z = 0
+        let sum = 0, big = 0, most = i
         for (let j = a; j < b; j++) {
           const h = of[j] * 3, gx = FN[h], gy = FN[h + 1], gz = FN[h + 2]
           const share = j === i ? 1 : smoothShare(fx * gx + fy * gy + fz * gz, smoothAngle, limit)
@@ -724,7 +760,21 @@ function cornersOf(mesh: PolyMesh, smoothAngle: number, apart?: Uint32Array): { 
             x += gx * w
             y += gy * w
             z += gz * w
+            sum += w
+            if (w > big) {
+              big = w
+              most = j
+            }
           }
+        }
+        if (big > 0.3 * sum && big < sum) {
+          const q = of[most] * 3, bx = FN[q], by = FN[q + 1], bz = FN[q + 2]
+          let flat = 0
+          for (let j = a; j < b; j++) { const h = of[j] * 3; if (FN[h] * bx + FN[h + 1] * by + FN[h + 2] * bz > LEVEL) flat += W[of[j]] * (j === i ? 1 : smoothShare(fx * FN[h] + fy * FN[h + 1] + fz * FN[h + 2], smoothAngle, limit)) }
+          const p = flatPull(flat, sum - flat)
+          x += bx * p
+          y += by * p
+          z += bz * p
         }
         const l = Math.sqrt(x * x + y * y + z * z)
         if (l > 1e-12) {

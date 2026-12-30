@@ -6,7 +6,7 @@ import { settledOn } from "../core/morph.ts"
 import { Gltf } from "./gltf-read.ts"
 import { type Box, type Mat4, type Vec3, boxUnion, emptyBox, m4, v3 } from "../math/vec.ts"
 import { type TriBuffers, trianglesOf } from "../mesh/mesh.ts"
-import { type Material, type Obj, type State, DEFAULT_MATERIAL, cornersOfSheet, evaluatedMesh, formNormals, isBent, isMorphed, isPosed, neutralMesh, textureMesh, uvOf, morphsThrough, reachOf, restMesh, restTriangles, sceneBox, shownTriangles, worldMatrix } from "../core/doc.ts"
+import { midwaysOf, type Material, type Obj, type State, DEFAULT_MATERIAL, cornersOfSheet, evaluatedMesh, formNormals, isBent, isMorphed, isPosed, neutralMesh, textureMesh, uvOf, morphsThrough, reachOf, restMesh, restTriangles, sceneBox, shownTriangles, worldMatrix } from "../core/doc.ts"
 import { KultureError } from "../core/errors.ts"
 import { blinks, isMoving } from "../core/motion.ts"
 import { pathsOf } from "../query/curves.ts"
@@ -183,6 +183,8 @@ export function exportGLB(state: State, file: string, { ids, textures, fps = 30,
   type Bones = { root: Mat4; skin: number; joints: number[]; /** El sitio de cada hueso con una pose, visto desde su padre. */ local: (rig: RigDef, posed: Posed) => ReturnType<typeof boneTRS>[] }
   const rigNodes = new Map<string, Bones>(), formed: { node: number; o: Obj; forms: string[] }[] = []
   const skinOf = (o: Obj) => (o.skin && o.skin.n === restMesh(o).nv && state.objects.get(o.skin.rig)?.rig ? o.skin : null)
+  const deep = objs.filter((o) => skinOf(o)?.full && midwaysOf(o)).map((o) => `"${o.id}"`)
+  if (deep.length) lost.push(`${deep.slice(0, 4).join(", ")}${deep.length > 4 ? ` y ${deep.length - 4} más` : ""}: en un GLB los codos, las rodillas y las muñecas se doblan con la mezcla sencilla de huesos y se hunden algo más que aquí. Para verlo ya así, rig.bind { volume: false }.`)
   const rigIds = [...new Set([...objs.map(skinOf).filter((s) => s).map((s) => s!.rig), ...frames.map((o) => o.id)])]
   for (const rid of rigIds) {
     const r = state.objects.get(rid)!

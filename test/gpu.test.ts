@@ -86,6 +86,13 @@ test("GPU: cada máscara de las texturas da lo mismo que en la CPU", { skip }, a
     { bricks: { mode: "random" } }, { rings: { profile: "wood" } },
     { cells: { mode: "dots", size: 0.05, radius: 0.35, vary: 0.6, seed: 4 } }, { cells: { mode: "dots", size: 0.06, jitter: 0, soft: 1 } },
     { weave: { size: 0.03 } }, { weave: { size: 0.03, mode: "twill" } }, { weave: { size: 0.03, mode: "basket" } }, { weave: { size: 0.03, mode: "knit" } }, { weave: { size: 0.02, mode: "slub" }, coverage: 0.4 },
+    // Cuentas: todas las instrucciones, campos dentro, una dentro de otra y con ajustes por encima
+    { formula: "r = length(x, z); a = atan2(z, x); smoothstep(0.02, 0, abs(r - 0.12 - 0.05 * sin(5 * a))) + 0.3 * fract(r * 20)" },
+    { formula: "c = floor(x * 20); d = floor(z / 0.05); g = random(c, d, 7); g < 0.3 ? 0.2 : g > 0.7 || ny > 0.9 ? 1 : mix(0.4, 0.8, g)" },
+    { formula: "n = noise(x * 9, y * 9 + 0.3, z * 9); clamp(0.5 + n * 0.5, 0.2, 0.9) ** 2 % 0.31 * 3", power: 0.7 },
+    { formula: "u = a * b; min(u + b, 1 - a) + max(u, 0.2) * bz - by * 0.1", with: { a: { noise: { size: 0.05 } }, b: { cells: { size: 0.06 } } } },
+    { formula: "k = m + 0.1; k * m + abs(nx) * 0.3", with: { m: { and: [{ formula: "q = abs(z) * 3; q * q + s", with: { s: { stripes: { size: 0.05 } } } }, { gradient: {} }] } }, coverage: 0.5 },
+    { formula: "e = exp(-20 * x * x); s = sqrt(abs(z)); t = tan(x) + asin(z) - acos(y) + atan(z * 4); sign(t) * 0.1 + log(1 + e) * s + (x / 0 + x % 0) + step(0.1, z) * 0.2 + (round(x * 9) == 0 && !(z > 0.2) ? 0.3 : ceil(x) * 0.05)" },
   ]
   // Las mismas recetas con el material cortado en piezas, y una rampa de color
   const cuts: any[] = [undefined, "object", { by: "parts", vary: 0.3 }, { by: "tiles", size: [0.2, 0.07], gap: 0.004, tilt: 0.02 }, { by: "tiles", size: [0.15, 0.1], gap: 0.006, vary: 0.1, colors: ["#aa2222", "#22aa44", "#2244aa"] }, { by: "object", colors: ["#eeccaa", "#224466"] }]

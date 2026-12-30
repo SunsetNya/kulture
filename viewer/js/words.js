@@ -11,6 +11,9 @@ export function say(text) {
   if (lang === "es" || !text) return text
   const known = EN[text]
   if (known !== undefined) return known
+  // Varias operaciones seguidas: «Crear caja, Crear esfera…»
+  const list = text.replace(/…$/, "").split(", ")
+  if (list.length > 1 && list.every((t) => EN[t] !== undefined)) return list.map((t) => EN[t]).join(", ") + (text.endsWith("…") ? "…" : "")
   for (const [re, to] of RULES) if (re.test(text)) return text.replace(re, (...m) => to.replace(/\$(\d)/g, (_, i) => say(m[i]) ?? ""))
   return text
 }

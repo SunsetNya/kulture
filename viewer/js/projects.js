@@ -3,8 +3,9 @@
 
 import { $, bus, esc, rewrite, when } from "./dom.js"
 import { loadShelf, picture, shelf } from "./gallery.js"
-import { agents, connected } from "./identity.js"
+import { agents, connected, leading } from "./identity.js"
 import { arrivals, objects } from "./model.js"
+import { OTHER } from "./place.js"
 import { goLive, openProject, session } from "./session.js"
 import { lang, say, tell } from "./words.js"
 
@@ -19,7 +20,7 @@ const card = (p) =>
 function draw() {
   // Los que empiezan por «_» son borradores y pruebas: al final
   const projects = [...shelf.projects].sort((a, b) => a.name.startsWith("_") - b.name.startsWith("_"))
-  rewrite($("project-list"), projects.length ? projects.map(card).join("") : `<li class="nothing">${say("Cuando una IA guarde un modelo, aparecerá aquí.")}</li>`)
+  rewrite($("project-list"), projects.length ? projects.map(card).join("") : `<li class="nothing">${say("Nada guardado todavía")}</li>`)
   rewrite($("welcome-list"), projects.slice(0, 6).map(card).join(""))
   $("welcome-saved").hidden = !projects.length
 }
@@ -56,22 +57,27 @@ function telling() {
 }
 function status() {
   telling()
-  const { mode, online, loaded, loading, opening, project, name, dirty, busy } = session, title = say(mode === "project" ? project.name : name)
+  const { mode, online, loaded, loading, opening, project, name, dirty, busy } = session, title = say(mode === "project" ? project.name : (loaded ? name : session.away) === "sin-titulo" ? "Sin título" : loaded ? name : session.away)
   $("doc-name").textContent = title || "Kulture"
   document.title = title ? `${title} · Kulture` : "Kulture"
-  $("doc").title = say(dirty && mode !== "project" ? "Hay cambios sin guardar. Pulsa para ver los proyectos" : "Ver los proyectos guardados")
+  $("doc").title = say(dirty && mode !== "project" ? "Sin guardar" : "Proyectos guardados")
   $("doc").classList.toggle("is-dirty", dirty && mode !== "project")
   const live = $("live")
-  live.dataset.state = !online ? (loaded ? "off" : "wait") : mode === "live" ? (busy || loading ? "busy" : "on") : opening ? "opening" : mode
-  $("live-text").textContent = say(!online ? (loaded ? "Sin conexión" : "Conectando") : mode === "live" ? (loading ? "Cargando" : "En directo") : mode === "replay" ? "Repetición" : opening ? "Abriendo" : "Guardado")
+  live.dataset.state = !online ? (OTHER ? "paused" : loaded ? "off" : "wait") : mode === "live" ? (busy || loading || !loaded ? "busy" : "on") : opening ? "opening" : mode
+  // El de otra IA lo abre y lo cierra ella: se dice quién, y no hay nada más que hacer
+  const ran = OTHER && !online && (leading()?.name ?? session.leader)
+  $("live-text").textContent = live.title = ran ? tell`${ran} ha pausado` : say(!online ? (OTHER ? "En pausa" : loaded ? "Sin conexión" : "Conectando") : mode === "live" ? (loading || !loaded ? "Cargando" : "En directo") : mode === "replay" ? "Repetición" : opening ? "Abriendo" : "Guardado")
   $("project-live").hidden = mode === "live"
-  $("lost").hidden = online || !loaded
+  $("lost").hidden = online || !loaded || !!OTHER
+  // Sin la escena todavía, los paneles estarían vacíos
+  document.body.classList.toggle("is-paused", !loaded)
   // Sin nada que ver: cómo conectar una IA o, si ya hay una, que se le puede pedir algo
   const empty = loaded && mode === "live" && !objects.size, [ai] = connected()
-  $("welcome").hidden = !empty || !!ai
-  $("starting").hidden = !empty || !ai
-  if (ai) $("starting").textContent = [...agents.values()].some((a) => a.current) ? say("Esperando la primera pieza…") : tell`${ai.name} se ha conectado. Ya puedes pedirle algo.`
-  document.body.classList.toggle("is-empty", empty && !ai)
+  $("welcome").hidden = !empty || !!ai || !!OTHER
+  $("starting").hidden = !empty || (!ai && !OTHER)
+  if (OTHER) $("starting").textContent = say("Esperando la primera pieza…")
+  else if (ai) $("starting").textContent = [...agents.values()].some((a) => a.current) ? say("Esperando la primera pieza…") : tell`${ai.name} se ha conectado`
+  document.body.classList.toggle("is-empty", empty && !ai && !OTHER)
   if (!$("welcome").hidden && !shelf.projects.length) loadShelf()
 }
 
@@ -91,6 +97,7 @@ $("agents").addEventListener("click", (e) => {
   if (b) copyPhrase(b.querySelector("[role=status]"), say("Copiar la frase"))
 })
 bus.on("session", status)
+bus.on("leader", status)
 bus.on("agents", status)
 bus.on("scene", status)
 bus.on("shelf", status)

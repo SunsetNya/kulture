@@ -378,7 +378,9 @@ test("video: { join } monta planos ya rodados: en orden, a su ritmo, fundidos do
   const tail = spawnSync("ffmpeg", ["-v", "error", "-i", mixed.file, "-map", "0:v:0", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], { maxBuffer: 1 << 28 }).stdout
   if (tail?.length) for (const y of [2, H - 1]) assert.ok(Math.abs(tail[(26 * H * W + y * W + 30) * 3] - 120) < 14, `fila ${y}: ${tail[(26 * H * W + y * W + 30) * 3]}`)
   const small = join(k.root, "proyectos", "planos", "d"); mkdirSync(small); for (let i = 0; i < 2; i++) writeFileSync(join(small, `${i}.png`), encodePNG(32, 18, new Uint8Array(32 * 18 * 3), 3))
-  for (const [join, path] of [[[{ file: "planos/a" }, { file: "planos/d" }], "video.join[1].file"], [[{ file: "planos/a", mix: 1 }], "video.join[0].mix"], [[{ file: "planos/a", to: 3 }], "video.join[0].to"], [[{ file: "nada" }], "video.join[0].file"], ["planos/a", "video.join"]] as const) {
+  // Uno de otra medida se ajusta a la de la película
+  assert.deepEqual((await k.render({ video: { join: ["planos/a", "planos/d"] }, file: "medidas" } as any) as any).info.size, [W, H])
+  for (const [join, path] of [[[{ file: "planos/a", mix: 1 }], "video.join[0].mix"], [[{ file: "planos/a", to: 3 }], "video.join[0].to"], [[{ file: "nada" }], "video.join[0].file"], ["planos/a", "video.join"]] as const) {
     await assert.rejects(async () => k.render({ video: { join } } as any), (e: any) => (assert.equal(e.details?.path, path), true))
   }
 })

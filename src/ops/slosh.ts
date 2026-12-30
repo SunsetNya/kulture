@@ -15,7 +15,7 @@ import { skinsOf } from "../fluid/skins.ts"
 import { swayOf } from "../fluid/sway.ts"
 import { type PolyMesh, trianglesOf } from "../mesh/mesh.ts"
 import { levelFor, liquidOf, poolAt } from "../mesh/vessel.ts"
-import { LIQUID, LIQUIDS, THICK, hollowOf, inside, levelled, meshFrom } from "./fluid.ts"
+import { LIQUID, LIQUIDS, THICK, foamParam, foamed, hollowOf, inside, levelled, meshFrom } from "./fluid.ts"
 import { lazily } from "../core/lazy.ts"
 
 const solver = lazily(import.meta.url)<typeof import("../fluid/solver.ts")>("../fluid/solver.ts")
@@ -33,19 +33,19 @@ defineOp({
   params: {
     in: S.ref("El recipiente, con su líquido dentro."),
     start: S.num("Desde qué segundo. Por defecto, desde que el recipiente se mueve.", { optional: true, min: 0 }), end: S.num("Hasta cuál se mueve. Por defecto, hasta que se para.", { optional: true, min: 0 }),
-    settle: S.num("Segundos que se deja después para que se aquiete.", { default: 1.5, min: 0.2, max: 20 }), detail: S.num("Celdas que caben a lo ancho del recipiente: 8 para probar, 12 normal, 20 fino.", { default: 12, min: 6, max: 48 }),
+    settle: S.num("Segundos que se deja después para que se aquiete.", { default: 1.5, min: 0.2, max: 20 }), foam: foamParam, detail: S.num("Celdas que caben a lo ancho del recipiente: 8 para probar, 12 normal, 20 fino.", { default: 12, min: 6, max: 48 }),
   },
   examples: [{ in: "taza" }, { in: "pecera", settle: 3, detail: 16 }],
   run(tx, p) {
-    const { id, spilt, litres, tipped, ...r } = sloshed(tx, p as Asked)
+    const { id, spilt, litres, tipped, froth, ...r } = sloshed(tx, p as Asked)
     tx.focus(id)
     if (spilt > 0.03 * litres) tx.warnings.push(`De ${r3(litres)} litros se derraman ${r3(spilt)}: lo que cae fuera deja de verse. ${tipped ? `"${r.root}" acaba volcado.` : "Muévelo más despacio, o llénalo menos."} Si lo que quieres es servirlo: fluid.pour { from: "${r.root}", into }.`)
-    return { id, in: r.root, start: r3(r.start), end: r3(r.end), litres: r3(litres), spilt: r3(spilt > 0.005 * litres ? spilt : 0), rise: r3(r.rise), room: r3(r.room), particles: r.particles, frames: r.frames }
+    return { id, in: r.root, start: r3(r.start), end: r3(r.end), litres: r3(litres), spilt: r3(spilt > 0.005 * litres ? spilt : 0), rise: r3(r.rise), room: r3(r.room), particles: r.particles, frames: r.frames, ...froth }
   },
 })
 
-type Asked = { in: string; start?: number | undefined; end?: number | undefined; settle: number; detail: number }
-export type Sloshed = { id: string; root: string; start: number; end: number; litres: number; spilt: number; tipped: boolean; rise: number; room: number; particles: number; frames: number; /** Lo que se ha salido, en el mundo y en el tiempo de la escena, y cuánto es cada gota. */ left: Loose[]; drop: number }
+type Asked = { foam?: number; in: string; start?: number | undefined; end?: number | undefined; settle: number; detail: number }
+export type Sloshed = { id: string; root: string; start: number; end: number; litres: number; spilt: number; froth: Record<string, unknown>; tipped: boolean; rise: number; room: number; particles: number; frames: number; /** Lo que se ha salido, en el mundo y en el tiempo de la escena, y cuánto es cada gota. */ left: Loose[]; drop: number }
 /** ¿Lleva líquido y se mueve? */
 export const pours = (tx: Tx, id: string): boolean => {
   if (!descendants(tx.state, id).some((o) => o.tags.includes(LIQUID))) return false
@@ -101,7 +101,7 @@ export function sloshed(tx: Tx, p: Asked): Sloshed {
     const start = m4.mul(W00, beside(o.id, from)), inv = m4.invert(start), path = Array.from({ length: count }, (_, k) => m4.mul(m4.mul(W00, beside(o.id, Math.min(from + k, Math.max(last, to)))), inv))
     return { skin: buildCollider([{ mesh: evaluatedMesh(S0.objects.get(o.id)!), world: start }])!, at: (t) => { const x = Math.max(0, Math.min(count - 1, t * RATE)), k = Math.min(count - 2, Math.floor(x)), u = x - k; return count < 2 || u < 1e-9 ? path[Math.max(0, Math.min(count - 1, Math.round(x)))] : (path[k].map((v, i) => v + (path[k + 1][i] - v) * u) as Mat4) } }
   })
-  const r = solver().flow({ lo: box.min, hi: box.max, h, walls, gravity: [0, 0, 0], sway: { at: swayOf(moves, RATE, mid), mid }, thick: THICK[likeOf(own)] ?? 1e-6, taps: [], start: seeds, movers, tell: true, calm: { from: (to - from) / RATE, rate: 2.2 / p.settle }, seconds, fps: FPS })
+  const r = solver().flow({ lo: box.min, hi: box.max, h, walls, gravity: [0, 0, 0], sway: { at: swayOf(moves, RATE, mid), mid }, thick: THICK[likeOf(own)] ?? 1e-6, taps: [], start: seeds, movers, tell: true, ...(p.foam ? { swift: true } : {}), calm: { from: (to - from) / RATE, rate: 2.2 / p.settle }, seconds, fps: FPS })
   // Lo que hay de verdad: sin lo que ocupaba ya algo metido dentro
   const total = Math.max(1, r.frames[0].length / 3), real = movers.length ? (volumeOf(still) * total) / (seeds.length / 3) : volumeOf(still)
   // Dónde queda: a nivel, en la postura en que acaba el recipiente. Si ha acabado volcado, donde haya quedado
@@ -129,13 +129,14 @@ export function sloshed(tx: Tx, p: Asked): Sloshed {
   // En el espacio del líquido, que ya cuelga de su recipiente
   const into = m4.invert(L0), local = meshes.map((m, i) => (i === 0 ? calm : carried(m, into))), wait = before.length ? Math.round((t0 - ready) * FPS) : 0, film = flowOf([...before, ...new Array<PolyMesh>(wait).fill(calm), ...local], { start: before.length ? had!.start : t0, fps: FPS, region: "surface", rest: before.length + (before.length ? wait : 0) })
   tx.update(own.id, { mesh: local[local.length - 1], flow: film })
+  const froth = foamed(tx, tx.obj(own.id), likeOf(own), { frames: r.frames, speeds: r.speeds ?? [], h, walls, box, deep: () => Math.max(0, topOf(still) - hollow.low), down: (f) => m4.dir(m4.invert(moves[Math.min(count - 1, f)]), [0, 0, -9.81]), into: m4.mul(m4.invert(worldMatrix(S0, S0.objects.get(own.parent ?? root.id)!)), m4.identity()), start: t0, fps: FPS, amount: p.foam ?? 0 })
   const litres = real * 1000, spilt = litres * (1 - (rest?.kept ?? 0)), high = r.frames.reduce((m, P) => { for (let i = 2; i < P.length; i += 3) if (P[i] > m) m = P[i]; return m }, -Infinity)
   // Lo que se ha salido, visto desde fuera
   const Rm = (k: number): number => Math.max(0, Math.min(count - 1, k)), left = r.left.map(({ born, p: at0, v }): Loose => {
     const k = Math.round(born * RATE), M = moves[Rm(k)], a = m4.point(moves[Rm(k - 2)], at0), b = m4.point(moves[Rm(k + 2)], at0), long = (Rm(k + 2) - Rm(k - 2)) / RATE || 1
     return { born: t0 + born, p: m4.point(M, at0), v: v3.add(m4.dir(M, v), v3.scale(v3.sub(b, a), 1 / long)) }
   }).sort((a, b) => a.born - b.born)
-  return { id: own.id, root: root.id, start: t0, end: flowEnd(film), litres, spilt, tipped: !rest, rise: Math.max(0, high - flat0), room: hollow.top - flat0, particles: seeds.length / 3, frames: r.frames.length, left, drop: (h * h * h) / solver().PER_CELL }
+  return { id: own.id, root: root.id, start: t0, end: flowEnd(film), litres, spilt, froth, tipped: !rest, rise: Math.max(0, high - flat0), room: hollow.top - flat0, particles: seeds.length / 3, frames: r.frames.length, left, drop: (h * h * h) / solver().PER_CELL }
 }
 
 /** Qué líquido es, por su material. */

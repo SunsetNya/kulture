@@ -205,5 +205,8 @@ test("puesto en una foto: el fondo sale exacto, lo que recoge sombras la oscurec
   for (let y = 60; y < 100; y++) for (let x = 112; x < 170; x++) if (at(x, y)[2] < 12) dark++
   assert.ok(dark > 80, `${dark}`)
   await assert.rejects(k.render({ width: 64, background: "photo", device: "cpu" }), (e: any) => /camera\.match/.test(e.details.hint))
-  await assert.rejects(k.render({ video: true, background: { image: "foto.png" } }), (e: any) => /\.mov/.test(e.details.hint))
+  // En vídeo, detrás de cada fotograma; un boceto no sabe
+  await assert.rejects(k.render({ video: true, quality: "sketch", background: { image: "foto.png" } }), (e: any) => e.details.path === "quality")
+  const film = ok(await k.render({ video: { from: 0, to: 0.1, fps: 12, turntable: 10 }, background: { image: "foto.png" }, width: 96, aspect: "3:2", samples: 2, threads: 0, device: "cpu", denoise: false, exposure: 0, wait: true, file: "puesto/" })), first = readImage(readFileSync(join(k.root, "proyectos", "puesto", "00001.png")))
+  assert.ok(film.ok !== false && Math.abs(first.data[(4 * 96 + 4) * first.channels + 2] - 120) < 6 && first.data[(4 * 96 + 90) * first.channels] > 150, `${[...first.data.slice((4 * 96 + 4) * first.channels, (4 * 96 + 4) * first.channels + 3)]}`)
 })

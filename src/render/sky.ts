@@ -5,7 +5,8 @@
 
 import type { EnvMap } from "./types.ts"
 import { hexToLinear } from "../tex/color.ts"
-import { packRGB } from "./hdr.ts"
+import { packRGB, unpackRGB } from "./hdr.ts"
+import { type Night, packNight } from "./night.ts"
 import type { Clouds } from "../core/scene.ts"
 import { VEIL_H, VEIL_W, veilOf } from "./cirrus.ts"
 
@@ -30,7 +31,7 @@ export type SunInfo = {
   /** Diámetro del disco en grados. */
   angle: number
 }
-export type SkyParams = { elevation: number; azimuth: number; haze: number; size: number; altitude?: number; belt?: string; polarizer?: number; clouds?: Clouds | null }
+export type SkyParams = { elevation: number; azimuth: number; haze: number; size: number; altitude?: number; belt?: string; polarizer?: number; clouds?: Clouds | null; night?: Night }
 
 /** Qué hay de cada cosa a una altura (km): [aire, bruma, ozono]. */
 const air = (h: number) => Math.exp(-h / 8)
@@ -150,10 +151,10 @@ function tablesFor(haze: number): { T: Float64Array; M: Float64Array } {
   return a
 }
 
-const cache = new Map<string, { map: EnvMap; sun: SunInfo }>()
+const cache = new Map<string, { map: EnvMap; sun: SunInfo; moon?: SunInfo }>()
 /** El cielo y el sol para una altura del sol, un azimut, una bruma (1 = día claro) y un tamaño de disco. */
-export function makeSky(p: SkyParams): { map: EnvMap; sun: SunInfo } {
-  const key = `${p.elevation}|${p.azimuth}|${p.haze}|${p.size}|${p.altitude ?? 0}|${p.polarizer ?? 0}|${p.belt ?? ""}|${p.clouds ? JSON.stringify(p.clouds) : ""}`
+export function makeSky(p: SkyParams): { map: EnvMap; sun: SunInfo; moon?: SunInfo } {
+  const key = `${p.elevation}|${p.azimuth}|${p.haze}|${p.size}|${p.altitude ?? 0}|${p.polarizer ?? 0}|${p.belt ?? ""}|${p.clouds ? JSON.stringify(p.clouds) : ""}|${p.night ? JSON.stringify(p.night) : ""}`
   const old = cache.get(key)
   if (old) return old
   const { T, M } = tablesFor(p.haze)
@@ -287,12 +288,24 @@ export function makeSky(p: SkyParams): { map: EnvMap; sun: SunInfo } {
       data[at] = packRGB(c3[0] + (n3[0] - c3[0]) * t, c3[1] + (n3[1] - c3[1]) * t, c3[2] + (n3[2] - c3[2]) * t)
     }
   }
-  const out = { map: { width: W, height: H, data, kind: 1 as const, ...(cover ? { veil: { width: clouds ? VEIL_W : 2, height: clouds ? VEIL_H : 2, cover, clear, cloud } } : {}) }, sun }
+  // La luna alumbra el aire igual que el sol, solo que muchísimo menos: es el mismo cielo, a su fuerza y algo más azul a la vista
+  let moon: SunInfo | undefined
+  const m = p.night?.moon
+  if (m && m.light > 0 && m.elevation > -2) {
+    const lit = Math.min(1, Math.abs(m.phase)), k = m.light * lit * lit * (0.3 + 0.7 * lit), s = makeSky({ elevation: m.elevation, azimuth: m.azimuth, haze: p.haze, size: Math.max(0.5, m.size), ...(p.altitude ? { altitude: p.altitude } : {}) })
+    const add = (list: Uint32Array, by: number): void => { for (let i = 0; i < list.length; i++) { unpackRGB(list[i], ts); unpackRGB(s.map.data[i], ms); list[i] = packRGB(ts[0] + ms[0] * by * MOONLIT[0], ts[1] + ms[1] * by * MOONLIT[1], ts[2] + ms[2] * by * MOONLIT[2]) } }
+    add(data, k)
+    if (cover) { add(clear, k); add(cloud, 1.6 * k) }
+    moon = { dir: s.sun.dir, angle: s.sun.angle, irradiance: s.sun.irradiance.map((v, c) => v * k * MOONLIT[c]) as [number, number, number] }
+  }
+  const out = { map: { width: W, height: H, data, kind: 1 as const, ...(cover ? { veil: { width: clouds ? VEIL_W : 2, height: clouds ? VEIL_H : 2, cover, clear, cloud } } : {}), ...(p.night ? { night: packNight(p.night, p.elevation, sunDirection) } : {}) }, sun, ...(moon ? { moon } : {}) }
   cache.set(key, out)
   if (cache.size > 8) cache.delete(cache.keys().next().value!)
   return out
 }
 
+/** Cómo se ve la luz de la luna con el ojo hecho a la noche. */
+const MOONLIT = [0.8, 0.95, 1.22]
 /** Una carta sin nubes. */
 const NONE = new Uint8Array(4)
 /** Altura de las nubes de hielo, en km. */

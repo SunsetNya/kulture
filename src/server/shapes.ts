@@ -7,7 +7,7 @@
 // Cada respuesta: cuánto mide la cabecera (cuatro bytes), la cabecera en JSON y las listas, cada una empezando en un múltiplo de cuatro.
 
 import { chordOf } from "../look/clear.ts"
-import { type Obj, evaluatedMesh, formTriangles, morphsThrough, restMesh, restTriangles, shownTriangles, textureMesh, textureTriangles } from "../core/doc.ts"
+import { type Obj, flexed, midwaysOf, evaluatedMesh, formTriangles, morphsThrough, restMesh, restTriangles, shownTriangles, textureMesh, textureTriangles } from "../core/doc.ts"
 import { m4 } from "../math/vec.ts"
 import { settledOn } from "../core/morph.ts"
 import { normalsLike, trianglesOf } from "../mesh/mesh.ts"
@@ -145,12 +145,12 @@ export function uvBytes(o: Obj): Buffer {
  * puesto, sus esquinas pueden ser más: `of` dice cuál de las neutras es cada una. null si no tiene ni huesos ni gestos.
  */
 export function skinBytes(o: Obj): Buffer | null {
-  const through = morphsThrough(o), sk = o.skin
+  const through = morphsThrough(o), sk = o.skin && flexed(o), mid = o.skin && o.skin.mode !== "rigid" ? midwaysOf(o)?.mid ?? null : null, steps = mid ? mid.part.length / 4 : 0
   if (!sk && !through) return null
   const forms = through ? Object.entries(through.keys) : [], tri = through ? trianglesOf(through.mesh, o.smooth) : restTriangles(o), shown = shownTriangles(o)
-  const { vert, corner, P, N } = tri, n = vert.length, wide = !!sk && sk.mats !== undefined && sk.mats.length > 256 * 16, more = shown.corner === corner ? 0 : shown.vert.length
+  const { vert, corner, P, N } = tri, n = vert.length, wide = !!sk && ((sk.mats !== undefined && sk.mats.length > 256 * 16) || steps > 0), more = shown.corner === corner ? 0 : shown.vert.length
   // Se escribe todo ya en su sitio: con treinta gestos son decenas de megas, y hacerlos aparte para luego juntarlos era el doble
-  const { out, take } = sheet({ corners: n, shown: more, wide, rig: sk?.rig ?? null, bind: sk?.bind ?? m4.identity(), morphs: forms.map(([k]) => k) }, n * (12 + 8 + 8 + (wide ? 8 : 4) + 24 * forms.length) + more * 4)
+  const { out, take } = sheet({ corners: n, shown: more, wide, ...(steps ? { steps, bones: o.skin!.full } : {}), rig: sk?.rig ?? null, bind: sk?.bind ?? m4.identity(), morphs: forms.map(([k]) => k) }, n * (12 + 8 + 8 + (wide ? 8 : 4) + 24 * forms.length) + more * 4 + steps * (12 + 8 + 4))
   take(Float32Array, n * 3).set(P)
   packedNormals(N, take(Int16Array, n * 4))
   const weights = take(Uint16Array, n * 4), joints = wide ? take(Uint16Array, n * 4) : take(Uint8Array, n * 4)
@@ -179,5 +179,7 @@ export function skinBytes(o: Obj): Buffer | null {
       for (let i = 0; i < bent.length; i++) T[i] = bent[i] - N[i]
     }
   }
+  // Los pasos entre huesos (rig/midway.ts): sus centros, de qué huesos son y sus partes
+  if (mid) { take(Float32Array, steps * 3).set(mid.at); take(Uint16Array, steps * 4).set(mid.bone); take(Uint8Array, steps * 4).set(mid.part) }
   return out
 }

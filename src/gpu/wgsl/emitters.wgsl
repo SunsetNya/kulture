@@ -67,7 +67,7 @@ fn tryOne(a: ptr<function, Aim>, q: ptr<function, Spot>, b: ptr<function, Bsdf>,
   let li = vec3f(dot(dir, (*q).x), dot(dir, (*q).y), dot(dir, (*q).n));
   let side = dot(dir, (*q).face);
   // Por delante, o por detrás si es una lámina que deja pasar la luz
-  if (!((li.z > 1e-6 && side > 0.0) || (li.z < -1e-6 && side < 0.0 && (*b).pBack > 0.0))) { return; }
+  if (!((li.z > 1e-6 && side > 0.0) || (li.z < -1e-6 && side < 0.0 && ((*b).pBack > 0.0 || (*b).strand > 0.0)))) { return; }
   if ((S.flags & F_FLOOR) != 0u && dir.z < -1e-9 && (*q).p.z > S.floorZ && (S.floorZ - (*q).p.z) / dir.z < dist) { return; }
   var ev = evalBsdf(*b, (*q).w, li);
   let sent = ev.xyz;

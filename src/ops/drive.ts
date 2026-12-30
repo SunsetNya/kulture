@@ -185,6 +185,8 @@ export const FORMULAS = {
     "un parpadeo de fluorescente": "anim.drive { target: 'tubo', set: { power: 'noise(time * 9) > 0.35 ? 0 : value' } }",
     "a cámara lenta entre 2 y 3 s": "anim.drive { target: 'copa', set: { time: 'time < 2 ? time : 2 + (time - 2) / 4' } }",
     "animado a doses, como un dibujo": "anim.drive { target: 'muñeco', set: { time: 'floor(time * 12) / 12' } }",
+    "al compás de la música": "anim.drive { target: 'altavoz', set: { scale: \"1 + 0.15 * sound('musica', 'low')\" } }; y un bote en cada golpe: { target: 'pelota', set: { position: \"value + [0, 0, 0.4 * beat('musica', 'low')]\" } }",
+    "una luz que cambia de color en cada golpe": "anim.drive { target: 'foco', set: { color: \"['#ff3355', '#33aaff', '#ffcc33'][beats('musica') % 3]\" } }",
     "el gesto, según se dobla el codo": "anim.drive { target: 'brazo', set: { 'gesture.biceps': \"remap(bend('esqueleto', 'antebrazo.r'), 10, 90, 0, 1)\" } }",
   },
 }

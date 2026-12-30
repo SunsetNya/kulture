@@ -241,6 +241,8 @@ export type Mask =
   | ({ faces: FaceSel } & MaskMods)
   /** Una marca de la malla: un número por vértice (la nieve de mesh.terrain). Si el objeto no la lleva: vale 0 y se avisa. */
   | ({ mark: string } & MaskMods)
+  /** Una cuenta (reckon.ts), con los campos que use puestos por su nombre. */
+  | ({ formula: string; with?: Readonly<Record<string, Mask>> } & MaskMods)
   /** and = producto · or = 1 − Π(1 − m) · not = 1 − m. */
   | ({ and: Mask[] } & MaskMods)
   | ({ or: Mask[] } & MaskMods)
@@ -249,8 +251,10 @@ export type Mask =
 /** Cadenas válidas como máscara. */
 export const MASK_WORDS = ["noise", "cells", "stripes", "rings", "checker", "dots", "bricks", "weave", "gradient", "edges", "cavity", "+x", "-x", "+y", "-y", "+z", "-z"] as const
 /** Claves de campo o combinación de una máscara-objeto (exactamente una por objeto). */
-export const MASK_KEYS = ["noise", "cells", "stripes", "rings", "checker", "dots", "bricks", "weave", "gradient", "spot", "edges", "cavity", "facing", "image", "region", "faces", "mark", "and", "or", "not"] as const
-export const MASK_MOD_KEYS = ["coverage", "sharp", "levels", "breakup", "breakupSize", "power", "invert", "within", "soft"] as const
+export const MASK_KEYS = ["noise", "cells", "stripes", "rings", "checker", "dots", "bricks", "weave", "gradient", "spot", "edges", "cavity", "facing", "image", "region", "faces", "mark", "formula", "and", "or", "not"] as const
+/** Las máscaras que lleva otra dentro, en orden. */
+export const masksIn = (m: Mask): readonly Mask[] => { if (typeof m !== "object") return []; const o = m as Record<string, any>; return [...(o.and ?? o.or ?? []), ...(o.not !== undefined ? [o.not] : []), ...Object.values((o.with ?? {}) as Record<string, Mask>)] }
+export const MASK_MOD_KEYS = ["with", "coverage", "sharp", "levels", "breakup", "breakupSize", "power", "invert", "within", "soft"] as const
 
 /**
  * Tamaños "auto": divisor de D, con D = √(área de la superficie del objeto / 6) en el espacio de patrón
@@ -272,6 +276,7 @@ export const SYNONYMS: Record<string, string> = {
   metalness: "metallic", metal: "metallic", albedo: "color", basecolor: "color", diffuse: "color", alpha: "opacity",
   rough: "roughness", glossiness: "roughness", emission: "emissive", strength: "amount",
   scale: "size", frequency: "size", spacing: "size", width: "size", period: "size",
+  expression: "formula", expr: "formula", math: "formula", script: "formula", osl: "formula", code: "formula", function: "formula",
   attribute: "mark", attr: "mark", vertex: "mark", vertexcolor: "mark", marca: "mark",
   sphere: "spot", point: "spot", blob: "spot", falloff: "spot", distance: "spot", mancha: "spot", path: "spot",
   all: "and", any: "or", mul: "and", multiply: "and", max: "or", sub: "not",
@@ -326,6 +331,8 @@ export const DEFAULT_IOR = 1.5
 
 /** Hacia dónde van las hebras o el cepillado: el lado largo del objeto (o de su pieza), un eje, o en círculo alrededor de su Z (torneado). */
 export type Grain = "auto" | "x" | "y" | "z" | "around"
+/** El `grain` con el que viaja el pelo: la hebra va por el lado largo de cada triángulo. */
+export const STRAND_GRAIN = 4
 
 /**
  * Lo que un material puede tener además de lo básico. Todo opcional; el valor por defecto es EXTRA_DEFAULTS.
@@ -351,6 +358,8 @@ export type MaterialExtra = {
   /** Reflejo alargado de lo cepillado o lo tejido, 0..1, y la dirección de las hebras. */
   anisotropy?: number
   grain?: Grain
+  /** Es pelo: cada triángulo, un trozo de hebra que la luz atraviesa. Lo rugosa que es a lo ancho, 0..1 (`roughness`, a lo largo). */
+  hair?: number
   /** Vidrio o líquido con color: el color que queda tras recorrer `attenuationDistance` metros por dentro. */
   attenuationColor?: string
   attenuationDistance?: number
@@ -360,7 +369,7 @@ export type MaterialExtra = {
   /** Vidrio que separa los colores (prisma, diamante): 20 entre su número de Abbe, como en glTF. 0.36 el diamante, 0.6 el cristal de plomo. */
   dispersion?: number
 }
-export const EXTRA_DEFAULTS = { specular: 1, coat: 0, coatRoughness: 0.05, sheen: 0, sheenColor: "#ffffff", sheenRoughness: 0.4, translucency: 0, subsurface: 0, subsurfaceRadius: 0.01, diffuseRoughness: 0, anisotropy: 0, grain: "auto", attenuationColor: "#ffffff", attenuationDistance: 0.1, film: 0, filmIor: 1.33, dispersion: 0 } as const
+export const EXTRA_DEFAULTS = { specular: 1, coat: 0, coatRoughness: 0.05, sheen: 0, sheenColor: "#ffffff", sheenRoughness: 0.4, translucency: 0, subsurface: 0, subsurfaceRadius: 0.01, diffuseRoughness: 0, anisotropy: 0, grain: "auto", hair: 0, attenuationColor: "#ffffff", attenuationDistance: 0.1, film: 0, filmIor: 1.33, dispersion: 0 } as const
 export const EXTRA_KEYS = Object.keys(EXTRA_DEFAULTS) as (keyof MaterialExtra)[]
 /** Las que una capa puede cambiar punto a punto, en el orden en que viajan (LayerIR.extra y SURF.SPECULAR en adelante). */
 export const LAYER_EXTRAS = ["specular", "coat", "coatRoughness", "sheen", "translucency", "subsurface", "film"] as const

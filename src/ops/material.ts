@@ -47,6 +47,7 @@ const props = {
   diffuseRoughness: S.num("Mate polvoriento y plano: yeso, barro, tela gruesa. 0..1.", { optional: true, min: 0, max: 1 }),
   anisotropy: S.num("Reflejo alargado de lo cepillado o tejido, 0..1. La dirección de las hebras va en `grain`.", { optional: true, min: 0, max: 1 }),
   grain: S.enum(["auto", "x", "y", "z", "around"], "Dirección de las hebras: auto = el lado largo del objeto (o de cada pieza, con `pieces`); around = en círculo alrededor de Z (torneado, fondo de cazo).", { optional: true }),
+  hair: S.num("Es pelo: lo que lleve este material son hebras (hair.create, hair.groom), y la luz las atraviesa y sale teñida. Lo que se abre el brillo a lo ancho, 0..1: 0.3, el de una persona; `roughness`, a lo largo: 0.25. `color`, el de la melena entera.", { optional: true, min: 0, max: 1 }),
   film: S.num("Lámina fina que da colores según el ángulo (pompa, aceite, acero o titanio calentado, nácar): su grosor en nanómetros, de 100 a 800. Con una capa que la cambie por zonas salen las aguas.", { optional: true, min: 0, max: 1000 }),
   filmIor: S.num("Índice de esa lámina: agua y jabón 1.33, aceite 1.47, óxido de un metal 2.2.", { optional: true, min: 1.01, max: 3 }),
   dispersion: S.num("Vidrio que separa los colores, como un prisma: 0.36 el diamante, 0.6 el cristal tallado; más de 1, exagerado. Con `transmission`.", { optional: true, min: 0, max: 5 }),

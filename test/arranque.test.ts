@@ -2,13 +2,14 @@
 
 import { test, after } from "node:test"
 import assert from "./asegura.ts"
+import { encodePNG } from "../src/look/png.ts"
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
 import { execFile, spawnSync } from "node:child_process"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Kulture } from "../src/engine.ts"
-import { type Obj, neutralMesh, restMesh, restTriangles, textureTriangles, tiltOf, tiltTodo } from "../src/core/doc.ts"
+import { flexed, type Obj, neutralMesh, restMesh, restTriangles, textureTriangles, tiltOf, tiltTodo } from "../src/core/doc.ts"
 import { slopesOf } from "../src/rig/slopes.ts"
 import { forgetAll } from "../src/core/attic.ts"
 import { forgetCommon, hearNews, newTurns, newsAfter, openCommon, sitDown } from "../src/core/common.ts"
@@ -116,7 +117,7 @@ test("lo que se dobla llega con las cuestas de sus pesos hechas, y son las misma
     await ready(here.doc.state, all, { team: crew, trees: false, means: false })
     for (const o of all) {
       assert.equal(tiltTodo(o), null, `${o.id}: ya no falta nada`)
-      const tri = restTriangles(o), got = tiltOf(o, tri), want = slopesOf(tri, neutralMesh(o).P, o.skin!.idx, o.skin!.w)
+      const tri = restTriangles(o), got = tiltOf(o, tri), bent = flexed(o)!, want = slopesOf(tri, neutralMesh(o).P, bent.idx, bent.w)
       assert.ok(want || o.id === "cara")
       assert.equal(!!got, !!want)
       for (const l of ["at", "bone", "tilt"] as const) if (want) assert.ok(same(got![l], want[l]), `${o.id}.${l}`)
@@ -250,7 +251,9 @@ test("la cuadrilla: lo que falla lo dice cada uno por su cuenta, y si se cae un 
   assert.deepEqual(all.flatMap((r, i) => (r.status === "rejected" ? [i] : [])), [7])
   assert.equal(readdirSync(dir).length, 19)
   // Un error de los que se cuentan llega con su sitio
-  await assert.rejects(team.do("frame", { width: 2, height: 2, thumb: [1, 1], from: { file: files[0], name: "a.png", path: "video.join[3].file" }, veil: 0, as: "rgb", mix: { from: { file: files[0], name: "a.png", path: "b" }, k: 0 }, ...{ width: 20 } }), (e: any) => e.code === "bad_params" && e.details.path === "video.join[3].file")
+  const grey = join(dir, "gris.png")
+  writeFileSync(grey, encodePNG(2, 2, new Uint8Array(4), 1))
+  await assert.rejects(team.do("frame", { width: 2, height: 2, thumb: [1, 1], from: { file: files[0], name: "a.png", path: "video.join[3].file" }, veil: 0, as: "rgb", ...{ over: [{ from: { file: grey, name: "gris.png", path: "video.join[3].file" }, laid: { box: [0, 0, 1, 1], opacity: 1, round: 0, shade: 0 } }] } }), (e: any) => e.code === "bad_params" && e.details.path === "video.join[3].file")
   // Con encargos en la mano, se cae uno: lo suyo falla y lo de los demás sale. (Con árboles y no con imágenes: cortar a un hilo que comprime tira el programa)
   const some = (n: number): Float32Array => Float32Array.from({ length: 9 * n }, (_, i) => Math.sin(i * 7.1)), busy = team.share("tree", Array.from({ length: 300 }, () => some(200))), alone = Array.from({ length: 9 }, () => team.do("tree", some(200)))
   void (team as any).hands[0].worker.terminate()

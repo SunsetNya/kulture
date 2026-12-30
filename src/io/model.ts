@@ -22,6 +22,7 @@ import { READABLE, isWebP } from "./image.ts"
 import { type RawModel, linear, read3MF } from "./prints.ts"
 import { lazily } from "../core/lazy.ts"
 import { tall } from "../rig/rig.ts"
+import type { LiveModifier } from "./blend-in.ts"
 import type { Flesh, ModelRig, Pointed, Tree } from "./gltf-rig.ts"
 import { MODEL_FILES } from "./model-files.ts"
 
@@ -30,7 +31,7 @@ const gltfRig = lazily(import.meta.url)<typeof import("./gltf-rig.ts")>("./gltf-
 export { MODEL_FILES }
 
 /** Una imagen: un archivo que ya está en el disco, o los bytes que iban dentro del modelo. */
-export type ModelImage = { file?: string; bytes?: Uint8Array; ext: string; name: string }
+export type ModelImage = { file?: string; bytes?: Uint8Array; ext: string; name: string; /** Si son losetas UDIM ya juntas: qué cuadrados de las UV ocupa. */ patch?: { size: [number, number]; offset: [number, number] } }
 export type MapRole = "color" | "roughness" | "metallic" | "normal" | "emissive" | "opacity" | "height"
 export type ModelMaterial = {
   name: string
@@ -59,6 +60,8 @@ export type ModelPart = {
   marks?: readonly { name: string; data: Float32Array }[]
   /** El color de vértices con el que se ve, y si multiplica al del material o lo sustituye. `alpha`: su opacidad cuenta. */
   tint?: { name: string; blend: "multiply" | "mix"; alpha?: true }
+  /** Lo que lleva encima y se puede seguir cambiando: los modificadores, con los nombres de aquí. `tool`: la pieza que los hace, por su número. */
+  modifiers?: readonly LiveModifier[]
   /** El esqueleto que la dobla: su número y, por vértice, cuatro huesos y lo que tira cada uno. Con `bone`, va entera con ese. */
   skin?: { rig: number; idx: Uint16Array; w: Float32Array } | { rig: number; bone: string }
 }
@@ -69,9 +72,9 @@ export type Painted = { name: string; data: Float32Array; wide: 2 | 4 }
  * Lo que cuelga de qué, del padre al hijo: las piezas (`part`, su número), los esqueletos (`rig`) y los grupos. `parent` es su sitio en
  * esta lista, o -1. `node`: su nodo en el archivo, si se mueve.
  */
-export type ModelNode = { name: string; matrix: Mat4; part: number | null; parent: number; rig?: number; node?: number; /** En el archivo no se ve: está a tamaño cero. */ hidden?: true; camera?: ModelCamera; light?: ModelLight }
-/** Una cámara: el ángulo que abarca de alto (en radianes) o, sin perspectiva, los metros del lado mayor. */
-export type ModelCamera = { yfov: number } | { ortho: number }
+export type ModelNode = { name: string; matrix: Mat4; part: number | null; parent: number; rig?: number; node?: number; /** Lo que un esqueleto lleva ya metido en sus huesos (que estuviera inclinado, o a otra escala). */ bake?: Mat4; /** En el archivo no se ve: está a tamaño cero. */ hidden?: true; camera?: ModelCamera; light?: ModelLight; /** Con qué lo nombran los modificadores de otra pieza (`LiveModifier.tool`). */ key?: string }
+/** Una cámara: el ángulo que abarca de alto (en radianes), su focal en milímetros de 35 o, sin perspectiva, los metros del lado mayor. */
+export type ModelCamera = { yfov: number } | { ortho: number } | { lens: number; shift?: readonly [number, number]; fstop?: number }
 /** Una luz, en las medidas de Kulture. `per`: los vatios que hay en cada unidad de las del archivo. */
 export type ModelLight = Partial<LightDef> & Pick<LightDef, "type" | "power" | "color"> & { per: number }
 export type ReadOptions = {
@@ -99,10 +102,12 @@ export type Model = {
   animations?: string[]
   /** El espacio en que el archivo da el sitio de un nodo, visto desde otro nodo de la lista (o desde la escena, -1). */
   between?: (node: number, parent: number) => Mat4
+  /** Sus sitios ya van con la Z arriba, también los de cámaras y luces. */
+  upright?: true
 }
 
 // Cada formato se carga la primera vez que se lee uno
-const load = lazily(import.meta.url), fbx = load<typeof import("./fbx-in.ts")>("./fbx-in.ts"), draco = load<typeof import("./draco.ts")>("./draco.ts"), meshopt = load<typeof import("./meshopt.ts")>("./meshopt.ts"), plain = load<typeof import("./mesh-in.ts")>("./mesh-in.ts"), bvh = load<typeof import("./bvh.ts")>("./bvh.ts"), blocky = load<typeof import("./block.ts")>("./block.ts"), usd = load<typeof import("./usd-in.ts")>("./usd-in.ts"), webp = load<typeof import("./webp.ts")>("./webp.ts"), strings = load<typeof import("./loose.ts")>("./loose.ts")
+const load = lazily(import.meta.url), fbx = load<typeof import("./fbx-in.ts")>("./fbx-in.ts"), blend = load<typeof import("./blend-in.ts")>("./blend-in.ts"), draco = load<typeof import("./draco.ts")>("./draco.ts"), meshopt = load<typeof import("./meshopt.ts")>("./meshopt.ts"), plain = load<typeof import("./mesh-in.ts")>("./mesh-in.ts"), bvh = load<typeof import("./bvh.ts")>("./bvh.ts"), blocky = load<typeof import("./block.ts")>("./block.ts"), usd = load<typeof import("./usd-in.ts")>("./usd-in.ts"), webp = load<typeof import("./webp.ts")>("./webp.ts"), strings = load<typeof import("./loose.ts")>("./loose.ts")
 const MAX_BYTES = 600e6, MAX_TRIANGLES = 4e6
 
 
@@ -130,6 +135,13 @@ export function readModel(file: string, root: string, { up, dot, ...more }: Read
     }
   }
   if (ext === ".glb" || ext === ".gltf") return readGLTF(bytes, file, root, more)
+  if (ext === ".blend") {
+    try {
+      return blend().readBlend(bytes, name, (ref) => sibling(ref, file, root), more)
+    } catch (e) {
+      throw e instanceof KultureError ? e : broken(name, (e as Error).message)
+    }
+  }
   if (ext === ".fbx" || ext.startsWith(".usd")) {
     let made: { glb: Buffer; notes: string[]; blocks?: ReadonlyMap<number, Block>; limbs?: ReadonlySet<number> }
     try {
@@ -147,7 +159,7 @@ export function readModel(file: string, root: string, { up, dot, ...more }: Read
       throw e instanceof KultureError ? e : broken(name, (e as Error).message)
     }
   }
-  throw new KultureError("bad_params", `"${name}" no es un modelo que Kulture sepa leer.`, { hint: `Formatos: ${MODEL_FILES.join(", ")}. Un .blend se pasa antes a .glb desde el programa que los abre.` })
+  throw new KultureError("bad_params", `"${name}" no es un modelo que Kulture sepa leer.`, { hint: `Formatos: ${MODEL_FILES.join(", ")}.` })
 }
 
 const broken = (name: string, why: string): KultureError => new KultureError("bad_params", `"${name}" está incompleto o estropeado: ${why}.`)

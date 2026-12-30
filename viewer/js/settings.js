@@ -1,6 +1,6 @@
 // El panel de ajustes: con qué IAs está conectado Kulture, qué versión es y si se actualiza solo.
 
-import { $, bus, esc, rewrite, when } from "./dom.js"
+import { $, bus, esc, rewrite } from "./dom.js"
 import { session } from "./session.js"
 import { lang, say, tell } from "./words.js"
 
@@ -17,13 +17,13 @@ const size = (b) => `${(b / 1e6).toLocaleString(lang, { maximumFractionDigits: 0
 
 function told() {
   const { phase, next, done = 0, trouble, checked, installed } = app
-  if (!installed) return say("Esta copia no la puso el instalador: se actualiza a mano.")
-  if (phase === "checking") return say("Mirando si hay una nueva…")
-  if (phase === "available") return trouble ? say(trouble.message) : tell`Hay una versión nueva, la ${next.version} (${size(next.size)}).`
+  if (!installed) return ""
+  if (phase === "checking") return say("Buscando…")
+  if (phase === "available") return trouble ? say(trouble.message) : tell`Hay una nueva: ${next.version} (${size(next.size)})`
   if (phase === "bringing") return tell`Bajando la ${next.version}: ${Math.round(done * 100)} %`
-  if (phase === "ready") return tell`La ${next.version} está lista. Se pondrá sola cuando nadie esté trabajando.`
-  if (phase === "restarting") return say("Cambiando de versión. Vuelve en unos segundos.")
-  return trouble ? say(trouble.message) : checked ? tell`Es la última. Comprobado ${when(checked)}.` : say("Aún no se ha comprobado si hay otra.")
+  if (phase === "ready") return tell`La ${next.version} está lista`
+  if (phase === "restarting") return say("Cambiando de versión…")
+  return trouble ? say(trouble.message) : checked ? say("Es la última") : ""
 }
 function draw() {
   if (!app) return
@@ -40,14 +40,14 @@ function draw() {
   const go = $("app-go")
   go.hidden = !installed || phase === "bringing" || phase === "restarting"
   go.disabled = busy || phase === "checking"
-  go.textContent = say(phase === "ready" ? "Ponerla ahora" : phase === "available" ? "Actualizar ahora" : "Buscar una versión nueva")
+  go.textContent = say(phase === "ready" || phase === "available" ? "Actualizar" : "Buscar")
   $("app-auto").hidden = !installed
   $("app-tongue").value = app.language
   $("app-auto-on").checked = app.auto
   if (!agents) return
   rewrite($("ai-list"), agents.length ? agents.map((a) =>
-    `<li class="ai"><span>${esc(say(a.name))}</span>${a.state === "connected" ? `<span class="ai__on">${say("Conectada")}</span>` : `<button type="button" data-id="${a.id}">${say(a.state === "old" ? "Volver a conectar" : "Conectar")}</button>`}` +
-    `${a.trouble ? `<small>${esc(say(a.trouble))}</small>` : a.fresh ? `<small>${esc(say(a.reload))}</small>` : ""}</li>`).join("") : `<li class="nothing">${say("No se ha encontrado ningún programa de IA en este equipo.")}</li>`)
+    `<li class="ai"><span>${esc(say(a.name))}</span>${a.state === "connected" ? `<span class="ai__on">${say("Conectada")}</span>` : `<button type="button" data-id="${a.id}">${say(a.state === "old" ? "Reconectar" : "Conectar")}</button>`}` +
+    `${a.trouble ? `<small>${esc(say(a.trouble))}</small>` : a.fresh ? `<small>${esc(say(a.reload))}</small>` : ""}</li>`).join("") : `<li class="nothing">${say("No hay ningún programa de IA en este equipo")}</li>`)
 }
 
 /** Cómo va. Mientras pasa algo, seguido; si no, de vez en cuando, para que el punto verde salga solo. */
@@ -116,7 +116,7 @@ $("ai-other").addEventListener("click", async () => {
   } catch {
     label.textContent = say("No se pudo copiar")
   }
-  setTimeout(() => (label.textContent = say("Copiar los datos para otra IA")), 2200)
+  setTimeout(() => (label.textContent = say("Copiar para otra IA")), 2200)
 })
 // Al volver la conexión puede ser ya otra versión
 let online = false

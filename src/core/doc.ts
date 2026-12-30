@@ -2,12 +2,16 @@
 // Los objetos son registros inmutables: para cambiar uno se sustituye por otro. Así cada entrada del historial
 // es solo un mapa de referencias (deshacer no copia mallas) y el visor sabe qué cambió comparando `rev`.
 
+import { shared } from "./shared.ts"
+import { type Shared, sharedOut, withMidways } from "../rig/midway.ts"
+import type { ForceDef } from "./force.ts"
 import type { Role, VisibleTo } from "./seers.ts"
 import type { Flow } from "./flow.ts"
 import { type Vec3, type Mat4, type Box, m4, emptyBox, boxUnion, boxGrow, boxValid } from "../math/vec.ts"
 import { PolyMesh, trianglesOf, toTriangles } from "../mesh/mesh.ts"
 import { TriBuffers } from "../mesh/triangles.ts"
 import { gestured } from "../mesh/gesture.ts"
+import { lazily } from "./lazy.ts"
 import { extreme } from "../mesh/extremes.ts"
 import { type CurveDef, type Walk, placeRoute, routeOf, walk } from "../mesh/curve.ts"
 import { type UV, transferUV } from "../mesh/uv.ts"
@@ -92,6 +96,8 @@ export type Obj = {
   readonly camera?: CameraDef
   /** Si el objeto es humo, una nube o fuego: su receta. */
   readonly volume?: VolumeDef
+  /** Si es un objeto vacío que empuja: viento, remolino, imán… (core/force.ts). */
+  readonly force?: ForceDef
   /** Si el objeto es una curva: sus puntos y cómo pasa por ellos. */
   readonly curve?: CurveDef
   /** Si el objeto es un esqueleto: sus huesos, su pose actual, sus poses guardadas y sus animaciones. */
@@ -233,9 +239,44 @@ const posedCache = derived<object, Posed<PolyMesh>[]>()
  */
 export function evaluatedMesh(o: Obj): PolyMesh {
   const m = restMesh(o)
-  const sk = o.skin
-  if (!sk || !sk.mats || sk.n !== m.nv) return m
+  if (!o.skin?.mats || o.skin.n !== m.nv) return m
+  const sk = flexed(o)!
   return posed(posedCache, m, sk, m.P.length, () => m.withPositions(common(sk.mats!, `pose ${pullKey(m, sk)}`, () => applySkin(m.P, sk))))
+}
+
+const midCache = derived<Float32Array, { idx: Uint16Array; P: PolyMesh["P"]; bind: string; full: number; mid: Skin["mid"]; out: Shared | null }[]>(), midMats = new WeakMap<Float32Array, { of: Shared; out: Float32Array }[]>(), flexedCache = new WeakMap<Skin, { P: PolyMesh["P"]; out: Skin }>()
+/** Los pasos intermedios de la piel de un objeto (rig/midway.ts); null si no los lleva. */
+export function midwaysOf(o: Obj): Shared | null {
+  const sk = o.skin!, m = neutralMesh(o)
+  if (!sk.full || m.nv !== sk.n) return null
+  const { w, idx, full, mid } = sk, bind = sk.bind.join(), list = midCache.get(w) ?? []
+  let hit = list.find((h) => h.idx === idx && h.P === m.P && h.bind === bind && h.full === full && h.mid === mid)
+  if (!hit) {
+    const made = sharedOut(m, { idx, w }, full, sk.bind, mid)
+    midCache.set(w, [...list.slice(-3), (hit = { idx, P: m.P, bind, full, mid, out: made && { ...made, idx: shared(made.idx), w: shared(made.w) } })])
+  }
+  return hit.out
+}
+/** El vínculo tal como dobla la malla: con sus pesos repartidos entre huesos y pasos, y las matrices de unos y otros. Quien pregunte de qué hueso es un punto mira `o.skin`. */
+export function flexed(o: Obj): Skin | undefined {
+  const sk = o.skin
+  if (!sk?.full || sk.mode === "rigid") return sk
+  // Una malla editada con sus mismos pesos es otra cuenta
+  const { P } = neutralMesh(o), known = flexedCache.get(sk)
+  if (known?.P === P) return known.out
+  const of = midwaysOf(o)
+  let out = sk
+  if (of) {
+    out = { ...sk, idx: of.idx, w: of.w }
+    if (sk.mats) {
+      const list = midMats.get(sk.mats) ?? []
+      let m = list.find((x) => x.of === of)
+      if (!m) midMats.set(sk.mats, [...list, (m = { of, out: shared(withMidways(sk.mats, of.bones, of.mid)) })])
+      out = { ...out, mats: m.out }
+    }
+  }
+  flexedCache.set(sk, { P, out })
+  return out
 }
 
 /** De qué salen una malla posada y sus triángulos, además de las matrices de sus huesos. */
@@ -273,7 +314,7 @@ const tiltName = (sk: Skin, tri: TriBuffers): string => `cuestas ${gid(sk.idx)} 
 const tiltKnown = ({ w, idx }: Skin, { corner }: TriBuffers) => tiltCache.get(w)?.find((h) => h.idx === idx && h.corner === corner)
 /** Cómo cambian los pesos de la piel de un objeto alrededor de cada esquina de `tri`, que son sus triángulos (los que se ven o los de su dibujo). Se mira sin gesto: así vale para todos. */
 export function tiltOf(o: Obj, tri: TriBuffers): Slopes | null {
-  const sk = o.skin!, hit = tiltKnown(sk, tri)
+  const sk = flexed(o)!, hit = tiltKnown(sk, tri)
   if (hit) return hit.out
   const made = common(sk.w, tiltName(sk, tri), () => slopesOf(tri, calmPoints(o), sk.idx, sk.w) ?? {})
   return keepTilt(sk, tri, "at" in made ? (made as Slopes) : null)
@@ -291,8 +332,8 @@ function keepTilt(sk: Skin, { corner }: TriBuffers, out: Slopes | null): Slopes 
 export const bends = (o: Obj): boolean => isPosed(o) && o.skin!.mode !== "rigid"
 /** Las cuestas que le faltan a un objeto, para que las haga otro hilo: cómo se llaman, con qué y a dónde van. null si no le faltan. */
 export function tiltTodo(o: Obj): { name: string; tri: TriBuffers; P: Float64Array; idx: Uint16Array; w: Float32Array; adopt: (out: Slopes | null) => void } | null {
-  const sk = o.skin
   if (!bends(o)) return null
+  const sk = flexed(o)
   const tri = restTriangles(o), what = tiltName(sk!, tri)
   if (tiltKnown(sk!, tri) || madeOf(sk!.w, what)) return null
   return { name: `${gid(sk!.w)} ${what}`, tri, P: calmPoints(o), idx: sk!.idx, w: sk!.w, adopt: (out) => {
@@ -307,8 +348,8 @@ export function tiltTodo(o: Obj): { name: string; tri: TriBuffers; P: Float64Arr
  */
 export function shownTriangles(o: Obj): TriBuffers {
   const rest = restTriangles(o)
-  const sk = o.skin
-  if (!sk || !sk.mats || sk.n !== restMesh(o).nv) return rest
+  if (!o.skin?.mats || o.skin.n !== restMesh(o).nv) return rest
+  const sk = flexed(o)!
   return posed(shownCache, rest, sk, rest.P.length * 2, () => {
     const { positions, normals } = common(sk.mats!, `shown ${o.smooth} ${pullKey(restMesh(o), sk)}`, () => skinTriangles(rest.P, rest.N, rest.vert, sk, tiltOf(o, rest)))
     return rest.moved(positions, normals)
@@ -322,7 +363,7 @@ export const isMorphed = (o: Obj): boolean => hasMorphs(o) && anyOn(o.morphs!)
 /** Qué forma se ve, en un texto: dos objetos con el mismo se ven iguales. Sale de lo que la decide (la malla, sus modificadores, los gestos y la pose), no de haberla calculado. */
 export function formOf(o: Obj): string {
   const mesh = String(gid(o.mesh!)), mods = o.modifiers.length ? `${modsKey(o.modifiers)}@${o.smooth}` : "", on = isMorphed(o) ? o.morphs! : null, sk = isPosed(o) ? o.skin! : null
-  return mods || on || sk ? `${mesh}|${mods}|${on ? `${gid(on.keys)}${JSON.stringify(on.on)}${on.take && on.now !== undefined ? `${gid(on.take)}@${on.now}` : ""}` : ""}|${sk ? `${gid(sk.mats!)},${gid(sk.w)},${gid(sk.idx)},${sk.bind}` : ""}` : mesh
+  return mods || on || sk ? `${mesh}|${mods}|${on ? `${gid(on.keys)}${JSON.stringify(on.on)}${on.take && on.now !== undefined ? `${gid(on.take)}@${on.now}` : ""}` : ""}|${sk ? `${gid(sk.mats!)},${gid(sk.w)},${gid(sk.idx)},${sk.bind}${sk.full ? `,${sk.full}${sk.mid ? gid(sk.mid) : ""}` : ""}` : ""}` : mesh
 }
 /** ¿La doblan sus modificadores? Entonces su dibujo se calcula en la forma de antes: la veta sigue la curva. */
 export const isBent = (o: Obj): boolean => !!o.mesh && o.modifiers.length > 0 && !!evaluate(o.mesh, o.modifiers, o.smooth).flat
@@ -402,10 +443,32 @@ export function flatOf(o: Obj): Obj["pattern"] {
   const mesh = neutralMesh(o), flat = textureMesh(o)
   return flat.P.length === mesh.P.length ? { P: flat.P, FV: mesh.FV } : undefined
 }
+const seaLater = lazily(import.meta.url)<typeof import("../mesh/sea.ts")>("../mesh/sea.ts")
+const trods = new WeakMap<Morphs["keys"], { name: string; on: string; out: Float32Array }[]>()
+/** Dónde se ha pisado (mesh.tread) hasta ahora: 1 en lo más hondo. */
+function troddenMark({ mesh, keys, on }: Morphs, name: string): Float32Array {
+  const own = Object.entries(keys).filter(([k]) => k.startsWith(`~${name} `)), now = own.map(([k]) => on[k] ?? 0).join(), hits = trods.get(keys) ?? [], hit = hits.find((x) => x.name === name && x.on === now)
+  if (hit) return hit.out
+  // Hacia abajo es hacia donde va lo que más se ha movido
+  const all = new Float64Array(mesh.nv * 3), put = (to: Float64Array, w: (k: string) => number): void => { for (const [k, { at, d }] of own) { const u = w(k); if (u) for (let i = 0; i < at.length; i++) for (let c = 0; c < 3; c++) to[at[i] * 3 + c] += u * d[i * 3 + c] } }
+  put(all, () => 1)
+  let most = 0, v = 0
+  for (let i = 0; i < mesh.nv; i++) { const l = Math.hypot(all[i * 3], all[i * 3 + 1], all[i * 3 + 2]); if (l > most) (most = l), (v = i) }
+  const way = [0, 1, 2].map((c) => all[v * 3 + c] / (most * most || 1)), P = new Float64Array(mesh.nv * 3), out = new Float32Array(mesh.nv)
+  put(P, (k) => on[k] ?? 0)
+  for (let i = 0; i < mesh.nv; i++) out[i] = Math.min(1, Math.max(0, P[i * 3] * way[0] + P[i * 3 + 1] * way[1] + P[i * 3 + 2] * way[2]))
+  trods.set(keys, [...hits.slice(-3), { name, on: now, out }])
+  return out
+}
 /** Una marca de la malla de texturas de un objeto, un número por vértice, o null si no la lleva (o si sus caras ya son otras). */
 export function markOf(o: Obj, name: string): Float32Array | null {
   const data = o.marks?.of[name]
-  return data && o.mesh && textureMesh(o).FV === o.marks!.FV ? data : null
+  if (data) return o.mesh && textureMesh(o).FV === o.marks!.FV ? data : null
+  // La espuma y las crestas de un mar salen del instante en que esté
+  const trod = o.morphs && o.mesh && Object.keys(o.morphs.keys).some((k) => k.startsWith(`~${name} `)) ? troddenMark(o.morphs, name) : null
+  if (trod) return trod
+  const sea = o.modifiers.find((m) => m.type === "sea")
+  return sea?.type === "sea" && o.mesh && textureMesh(o).FV === o.mesh.FV ? seaLater().seaMark(o.mesh, sea, name) : null
 }
 const uvCache = derived<PolyMesh, { data: Float32Array; out: Float32Array }>()
 /** Las UV de la malla de texturas de un objeto (con sus modificadores), o null si no trae. */
@@ -792,7 +855,7 @@ function boxOf(state: State, o: Obj): Box {
   }
   if (!meshed(o)) return box
   // Con giro, la caja local transformada sería demasiado grande: se buscan los vértices que llegan más lejos en cada eje
-  const w = worldMatrix(state, o), rest = restMesh(o), sk = o.skin
+  const w = worldMatrix(state, o), rest = restMesh(o), sk = o.skin?.mats && o.skin.n === rest.nv ? flexed(o) : o.skin
   if (!rest.P.length) return box
   const bent = !!sk?.mats && sk.n === rest.nv, done = bent ? posedCache.get(rest)?.find((c) => samePull(c.of, sk!))?.out : undefined
   // Con una pose que nadie ha dibujado aún, sin hacer la malla: para una caja no hace falta

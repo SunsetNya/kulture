@@ -12,11 +12,11 @@ import { type Bone, type Clip, type Key, type Pose, type Quat, type RigDef, aim,
 import { type Plant, natural, posedOf, settle, solesOf } from "./play.ts"
 import { enforce } from "./limits.ts"
 import { feetOf } from "./plant.ts"
+import { pawGait } from "./paws.ts"
+import { type Body, type Leg, type Limb, legsOf, perched, rolled } from "./legs.ts"
 import { SHAPES, handOf, palmAt, restsOf, shaped, withCurl } from "./fingers.ts"
 
-export type Limb = { readonly top: string; readonly low: string; readonly end: string | null; readonly side: number }
-/** Las partes de un cuerpo. `root` lo lleva todo; `spine` va de la cadera al pecho y `neck` del cuello a la cabeza. */
-export type Body = { readonly root: string; readonly spine: readonly string[]; readonly neck: readonly string[]; readonly legs: readonly Limb[]; readonly arms: readonly Limb[]; readonly tail: readonly string[] }
+export type { Body, Limb } from "./legs.ts"
 
 /** Las partes de un esqueleto de dos o de cuatro patas; null si no es ninguna de las dos cosas. */
 export function bodyOf(rig: RigDef): Body | null {
@@ -149,6 +149,9 @@ type Style = {
   /** Lo que se juntan los pies hacia el medio. */
   readonly narrow: number
   readonly lean: number
+  /** Corriendo: lo que sube y baja la cadera desde el medio (en piernas), y cuánto después de la mitad de la pisada está abajo del todo. */
+  readonly heave?: number
+  readonly late?: number
 }
 // La de una persona: estos números son los que dejan la cadera, la rodilla y el tobillo más cerca de las curvas que dan los manuales de la marcha, buscados con un pie
 // sin dedos que se doblen. Pisa con la rodilla casi recta, cede un poco al cargar, vuelve a
@@ -164,17 +167,35 @@ const CLIMB: Style = {
   stretch: [[0, 0.998], [0.1, 0.985], [0.25, 0.995], [0.4, 0.998], [0.5, 0.99], [0.6, 0.96]],
   swing: [{ at: 0.75, up: 0.1, along: 0.46 }, { at: 0.9, up: 0.035, along: 0.9 }], keys: [0, 0.1, 0.25, 0.4, 0.5, 0.6], pace: 0.2, step: [0.36, 0.78], narrow: 0.7, lean: 3,
 }
-const RUN: Style = {
-  duty: 0.36, lead: 0.36, pitch: [[0, 6], [0.08, 0], [0.18, 0], [0.36, -45], [0.5, -62], [0.68, -48], [0.86, -4], [1, 6]], stretch: [[0, 0.975], [0.18, 0.93], [0.36, 0.985]],
-  swing: [{ at: 0.5, up: 0.34, along: 0.1 }, { at: 0.68, up: 0.42, along: 0.52 }, { at: 0.86, up: 0.17, along: 0.96 }], keys: [0, 0.18, 0.36], pace: 1, step: [0.35, 0.8], narrow: 0.5, lean: 9,
-}
-const PAWS: Style = {
-  duty: 0.65, lead: 0.44, pitch: [[0, 6], [0.15, 0], [0.4, 0], [0.5, -10], [0.65, -36], [0.75, -38], [0.9, -6], [1, 6]], stretch: [[0, 0.985], [0.25, 0.975], [0.5, 0.985], [0.65, 0.97]],
-  swing: [{ at: 0.75, up: 0.13, along: 0.4 }, { at: 0.9, up: 0.08, along: 0.92 }], keys: [0, 0.15, 0.25, 0.4, 0.5, 0.65], pace: 0.12, step: [0.3, 0.75], narrow: 0.85, lean: 0,
-}
-const TROT: Style = {
-  duty: 0.44, lead: 0.44, pitch: [[0, 6], [0.1, 0], [0.22, 0], [0.44, -36], [0.5, -44], [0.72, -34], [0.94, 0], [1, 6]], stretch: [[0, 0.975], [0.22, 0.945], [0.44, 0.98]],
-  swing: [{ at: 0.5, up: 0.12, along: 0.1 }, { at: 0.72, up: 0.26, along: 0.6 }, { at: 0.94, up: 0.05, along: 0.98 }], keys: [0, 0.22, 0.44], pace: 0.55, step: [0.3, 0.6], narrow: 0.75, lean: 0,
+/**
+ * La carrera, a cinco velocidades (`v`, entre la raíz de la gravedad por la pierna; en alguien de 1,72, de 2,5 a 7 m/s): cuanto más deprisa, menos rato pisa y más sube
+ * la rodilla. También ajustada a la de una persona: hasta dónde llegan la cadera, la rodilla y el tobillo y lo que mide la zancada son de un estudio con 28 corredores
+ * (Fukuchi, 2017), menos la última, que es de velocistas. Pisa con la rodilla casi recta, la dobla al cargar, empuja con la punta y se lleva el talón atrás.
+ * `n`: lo que queda delante al pisar; la punta del pie al pisar, después, al empujar, al irse y cinco veces por el aire; la pierna en las cinco de pisar; y, por el aire,
+ * altura y sitio en cada una; lo que sube la cadera y cuándo.
+ */
+const PACES: readonly { readonly v: number; readonly duty: number; readonly n: readonly number[] }[] = [
+  { v: 0.832, duty: 0.4, n: [0.246, 18.4, 3.2, -9.3, -51, -70.4, -58.3, -64.5, -36.2, 11.1, 0.994, 0.963, 0.948, 0.978, 0.988, 0.258, -0.115, 0.258, 0.092, 0.284, 0.265, 0.13, 0.52, 0.02, 1.117, 0.044, 0.055] },
+  { v: 0.965, duty: 0.37, n: [0.24, 18.8, 3.3, -11.5, -53.1, -60.6, -66.4, -66, -45.7, 6.5, 0.996, 0.958, 0.945, 0.97, 0.992, 0.249, 0, 0.313, 0.121, 0.314, 0.314, 0.185, 0.494, 0.016, 1.046, 0.047, 0.065] },
+  { v: 1.165, duty: 0.345, n: [0.259, 20.5, 3.4, -11.6, -54, -70, -72.2, -71.5, -52.7, 1.6, 0.994, 0.956, 0.936, 0.967, 0.993, 0.303, -0.014, 0.364, 0.154, 0.366, 0.336, 0.248, 0.487, 0.036, 0.988, 0.045, 0.073] },
+  { v: 1.498, duty: 0.3, n: [0.285, 22, 3.4, -10.7, -55.1, -80.7, -78.7, -75.9, -61.8, -8, 0.992, 0.94, 0.952, 0.987, 0.988, 0.385, 0.012, 0.426, 0.221, 0.419, 0.371, 0.34, 0.48, 0.089, 0.877, 0.04, 0.078] },
+  { v: 2.33, duty: 0.23, n: [0.317, 25.1, 2.5, -13.6, -62.7, -92, -85.6, -82.1, -75.4, -27.6, 0.991, 0.967, 0.947, 0.973, 0.993, 0.483, 0.117, 0.483, 0.32, 0.491, 0.41, 0.459, 0.469, 0.223, 0.737, 0.03, 0.097] },
+]
+/** Con las claves a la par: cuando un pie está en una de pisar, al otro le toca una de las del aire. */
+const RUNS: readonly { readonly v: number; readonly style: Style }[] = PACES.map(({ v, duty, n }) => {
+  const down = [0, 0.243, 0.486, 0.73, 1].map((x) => x * duty), air = down.map((x) => 0.5 + x)
+  return { v, style: {
+    duty, lead: n[0], pitch: [[0, n[1]], [down[1], n[2]], [down[2], 0], [down[3], n[3]], [duty, n[4]], ...air.map((x, i) => [x, n[5 + i]] as const), [1, n[1]]], stretch: down.map((x, i) => [x, n[10 + i]] as const),
+    swing: air.map((at, i) => ({ at, up: n[15 + 2 * i], along: n[16 + 2 * i] })), keys: down, pace: 1, step: [0.27, 0.91], narrow: 0.5, lean: 7, heave: n[25], late: n[26],
+  } }
+})
+const blend = <T>(a: T, b: T, u: number): T => (typeof a === "number" ? a + ((b as number) - a) * u : Array.isArray(a) ? a.map((x, i) => blend(x, (b as unknown[])[i], u)) : Object.fromEntries(Object.entries(a as object).map(([k, x]) => [k, blend(x, (b as { [k: string]: unknown })[k], u)]))) as T
+/** Cómo se corre a una velocidad: entre las dos que la rodean. */
+function running(v: number): Style {
+  const i = RUNS.findIndex((r) => r.v >= v)
+  if (i <= 0) return RUNS[i < 0 ? RUNS.length - 1 : 0].style
+  const a = RUNS[i - 1], b = RUNS[i]
+  return blend(a.style, b.style, (v - a.v) / (b.v - a.v))
 }
 
 /** El cuerpo quieto y natural: erguido, con los brazos caídos, los codos un poco doblados y los dedos sueltos. */
@@ -193,39 +214,17 @@ export function hang(rig: RigDef, pose: Pose, a: Limb, forward: number, out: num
   return enforce(rig.bones, rig.limits, aim(rig.bones, aim(rig.bones, pose, a.top, fall(forward, out)), a.low, fall(forward + elbow, low)), [a.top, a.low]).pose
 }
 
-export type Leg = { readonly i: number; readonly bone: string; readonly side: number; readonly top: Vec3; readonly ankle: Vec3; readonly q: Quat; readonly sole: readonly Vec3[]; readonly reach: number; readonly knee: Vec3 }
-/** Las piernas de un cuerpo, en reposo. */
-export function legsOf(rig: RigDef, body: Body): Leg[] {
-  const rest = posedOf(rig.bones, {})
-  return body.legs.map((l) => {
-    const top = rest.index.get(l.top)!, low = rest.index.get(l.low)!, i = rest.index.get(l.end!)!, reach = v3.dist(rest.head[top], rest.head[low]) + v3.dist(rest.head[low], rest.head[i])
-    const knee = natural(rig, i) ?? ([0, -1, 0] as Vec3)
-    return { i, bone: l.end!, side: l.side, top: rest.head[top], ankle: rest.head[i], q: rest.q[i], sole: solesOf(rig, i), reach, knee: v3.scale(knee, 0.2 * reach) }
-  })
-}
-/** A qué altura del suelo queda el tobillo con el pie inclinado esos grados: lo más bajo de su suela lo toca. */
-export const perched = ({ ankle, sole }: Leg, deg: number): number => {
-  const s = Math.sin(-deg * RAD), c = Math.cos(deg * RAD)
-  return -Math.min(...sole.map((p) => (p[1] - ankle[1]) * s + (p[2] - ankle[2]) * c))
-}
-/** Cuánto se va hacia atrás el tobillo al inclinar el pie desde plano, rodando sobre la suela sin resbalar: su altura por lo que gira. */
-export function rolled(leg: Leg, deg: number): number {
-  const n = Math.ceil(Math.abs(deg)), h = deg / (n || 1)
-  let sum = 0
-  for (let k = 0; k < n; k++) sum += (perched(leg, k * h) + perched(leg, (k + 1) * h)) / 2
-  return sum * h * RAD
-}
-
 /** Una animación entera, en el sitio y con los pies clavados. `speed`: a cuánto anda, y `step` lo que avanza en cada paso, en el espacio del esqueleto. */
-export function makeGait(rig: RigDef, body: Body, kind: Kind, manner: Manner = {}): { clip: Clip; speed: number; step: number } {
+export function makeGait(rig: RigDef, body: Body, kind: Kind, manner: Manner = {}): { clip: Clip; speed: number; step: number; gallops?: boolean } {
   if (kind === "stand") return { clip: standing(rig, body, manner), speed: 0, step: 0 }
-  const { bones } = rig, legs = legsOf(rig, body), n = legs.length, four = n === 4, runs = kind === "run" && !four, slow = kind === "walk" || kind === "turn", style = slow ? (four ? PAWS : manner.climbs ? CLIMB : WALK) : four ? TROT : RUN, { duty } = style
+  const { bones } = rig, legs = legsOf(rig, body), n = legs.length, runs = kind === "run" || kind === "trot", slow = !runs, plain = manner.climbs ? CLIMB : WALK
+  if (n === 4) { const { keys, lap, ...how } = pawGait(rig, body, legs, runs ? "run" : (kind as "walk" | "turn"), manner); return { clip: { duration: lap, loop: true, keys }, ...how } }
   const floor = Math.min(...legs.flatMap((l) => l.sole.map((p) => p[2]))), leg = Math.min(...legs.map((l) => l.top[2])) - floor, G = 9.81 / (manner.metre ?? 1), middle = legs.reduce((s, l) => s + l.ankle[0], 0) / n
   // Lo que se anda por segundo, por paso y por vuelta; en el sitio, el mismo ritmo sin avanzar
-  const pace = manner.speed ?? Math.sqrt(style.pace * G * leg), stride = manner.step ?? leg * (style.step[0] + style.step[1] * Math.sqrt((pace * pace) / (G * leg))), lap = (2 * stride) / pace, speed = kind === "turn" ? 0 : pace, step = kind === "turn" ? 0 : stride, travel = speed * lap * duty
+  const pace = manner.speed ?? Math.sqrt((runs ? 1 : plain.pace) * G * leg), quick = pace / Math.sqrt(G * leg), style = runs ? running(quick) : plain, { duty } = style, stride = manner.step ?? leg * (style.step[0] + style.step[1] * quick), lap = (2 * stride) / pace, speed = kind === "turn" ? 0 : pace, step = kind === "turn" ? 0 : stride, travel = speed * lap * duty
   const calm = Math.min(1, step / (0.7 * leg)), lift = (manner.lift ?? 1) * (0.35 + 0.65 * calm), sway = (manner.sway ?? 1) * calm, swing = (manner.arms ?? 1) * calm, lean = manner.lean ?? style.lean * calm, out = manner.out ?? 6
-  // Quién pisa primero: con dos patas, una y otra; andando con cuatro, la de atrás y luego la de delante del mismo lado; trotando, en diagonal
-  const front = legs.map((l) => four && l.ankle[1] < legs.reduce((s, x) => s + x.ankle[1], 0) / n), from = legs.map((l, k) => ((l.side < 0 ? 0.5 : 0) + (front[k] ? (slow ? 0.25 : 0.5) : 0)) % 1)
+  // Quién pisa primero: una y otra
+  const from = legs.map((l) => (l.side < 0 ? 0.5 : 0))
   const own = (k: number, t: number): number => { const f = (((t - from[k]) % 1) + 1) % 1; return f > 1 - 1e-6 ? 0 : f }
   // Los pies, algo más juntos que de pie, sin que uno pise al otro
   const wide = legs.map((l) => {
@@ -247,12 +246,12 @@ export function makeGait(rig: RigDef, body: Body, kind: Kind, manner: Manner = {
     const f = own(k, t), at = stands(k, Math.min(f, duty))
     return f > duty + 1e-6 ? Infinity : Math.sqrt(Math.max(0, (read(style.stretch, f) * l.reach) ** 2 - (at[1] - l.top[1]) ** 2 - (at[0] - l.top[0]) ** 2)) + at[2] - l.top[2]
   }))), known = room.filter(Number.isFinite)
-  const beats = slow ? n : 2, swell = (manner.bounce ?? 1) * calm * leg * (slow ? Math.min(four ? 0.012 : 0.03, (Math.max(...known) - Math.min(...known)) / 2 / leg) : 0.035), heave = (t: number): number => -swell * wave(beats * (t - (slow ? 0.05 : duty / 2))), sink = Math.min(0, ...known.map((r) => r - heave(times[room.indexOf(r)])))
-  const first = legs[from.indexOf(0)].side || 1, hips = four ? 2.5 : runs ? 7 : 5.5, chest = four ? 1.5 : runs ? 9 : 5, drop = four ? 1 : runs ? 3 : 4.4
+  const beats = slow ? n : 2, swell = (manner.bounce ?? 1) * calm * leg * (slow ? Math.min(0.03, (Math.max(...known) - Math.min(...known)) / 2 / leg) : (style.heave ?? 0.035)), heave = (t: number): number => -swell * wave(beats * (t - (slow ? 0.05 : duty / 2 + (style.late ?? 0)))), sink = Math.min(0, ...known.map((r) => r - heave(times[room.indexOf(r)])))
+  const first = legs[from.indexOf(0)].side || 1, hips = runs ? 7 : 5.5, chest = runs ? 9 : 5, drop = runs ? 3 : 4.4
   // Hacia dónde gira la cadera (con la pierna que avanza) y sobre qué lado carga
-  const turnAt = (t: number): number => wave(t) * first, tipAt = (t: number): number => Math.sin(2 * Math.PI * (t - 0.03)) * first, shift = (four ? 0.012 : runs ? 0.008 : 0.024) * leg, hub = bones.find((b) => b.name === body.root)!.head
+  const turnAt = (t: number): number => wave(t) * first, tipAt = (t: number): number => Math.sin(2 * Math.PI * (t - 0.03)) * first, shift = (runs ? 0.008 : 0.024) * leg, hub = bones.find((b) => b.name === body.root)!.head
   // De pie sobre una pierna la rodilla va casi recta, y la cadera sube y baja con ella: la onda que más se parece a lo que piden las piernas que pisan. Al girar y ladearse la pelvis, cada cadera cambia de sitio
-  const upright = slow && !four && !manner.climbs ? ride(legs, (k, t) => { const v = qrot(qmul(qaxis(Y, -drop * sway * tipAt(t)), qaxis(Z, -hips * sway * turnAt(t))), v3.sub(legs[k].top, hub)); return [hub[0] + v[0] + tipAt(t) * sway * shift, hub[1] + v[1], hub[2] + v[2]] }, stands, own, style, calm) : null
+  const upright = slow && !manner.climbs ? ride(legs, (k, t) => { const v = qrot(qmul(qaxis(Y, -drop * sway * tipAt(t)), qaxis(Z, -hips * sway * turnAt(t))), v3.sub(legs[k].top, hub)); return [hub[0] + v[0] + tipAt(t) * sway * shift, hub[1] + v[1], hub[2] + v[2]] }, stands, own, style, calm) : null
   // Las clavículas, si las tiene: el hombro va y viene con el brazo
   const collar = body.arms.map((a) => { const up = bones.find((b) => b.name === a.top)?.parent; return up && !body.spine.includes(up) && up !== body.root ? up : null })
   const keys = times.map((t): Key => {
@@ -267,20 +266,20 @@ export function makeGait(rig: RigDef, body: Body, kind: Kind, manner: Manner = {
     // El pecho, al revés que la cadera; la cabeza, siempre al frente
     // Nada llega a la vez: la espalda se tuerce de abajo arriba, cada trozo un poco después, y al pisar el tronco cabecea lo justo
     body.spine.forEach((name, j) => {
-      const late = four ? 0 : 0.035 * (j + 1), n = body.spine.length, part = (1 - 0.15 * (n - 1 - 2 * j)) / n || 1, back = wave(t - late) * first, side = Math.sin(2 * Math.PI * (t - 0.03 - 0.5 * late)) * first
-      turnBy([name], Y, (four ? 1 / n : 1.06 * part) * drop * sway * side)
-      turnBy([name], Z, (four ? 1 / n : part) * (hips + chest) * sway * back)
-      turnBy([name], X, (lean + (four ? 0 : 1.1 * calm * wave(2 * t - 0.16))) / n)
+      const late = 0.035 * (j + 1), n = body.spine.length, part = (1 - 0.15 * (n - 1 - 2 * j)) / n || 1, back = wave(t - late) * first, side = Math.sin(2 * Math.PI * (t - 0.03 - 0.5 * late)) * first
+      turnBy([name], Y, 1.06 * part * drop * sway * side)
+      turnBy([name], Z, part * (hips + chest) * sway * back)
+      turnBy([name], X, (lean + 1.1 * calm * wave(2 * t - 0.16)) / n)
     })
-    turnBy(body.neck, Z, -chest * sway * (four ? turn : 0.8 * wave(t - 0.07) * first))
-    turnBy(body.neck, X, -lean * 0.75 + (four ? 2.5 * calm * wave(beats * t) : -1.9 * calm * wave(2 * t - 0.24)))
+    turnBy(body.neck, Z, -0.8 * chest * sway * wave(t - 0.07) * first)
+    turnBy(body.neck, X, -lean * 0.75 - 1.9 * calm * wave(2 * t - 0.24))
     turnBy(body.tail, Z, 9 * calm * turn)
     for (const [j, a] of body.arms.entries()) {
       // Cada brazo va al revés que la pierna de su lado, y el codo se dobla más al ir hacia delante. El hombro tira, y el codo y la mano llegan después. Y nadie mueve los dos igual
-      const own = four || runs ? 1 : a.side < 0 ? 1.05 : 0.93, c = wave(t - (runs ? 0 : 0.015)) * first * a.side * own, late = wave(t - (runs ? 0.04 : 0.065)) * first * a.side * own, wrist = wave(t - 0.11) * first * a.side * own
-      if (collar[j] && !four) turnBy([collar[j]!], Z, -a.side * 3.2 * swing * c)
+      const own = runs ? 1 : a.side < 0 ? 1.05 : 0.93, c = wave(t - (runs ? 0 : 0.015)) * first * a.side * own, late = wave(t - (runs ? 0.04 : 0.065)) * first * a.side * own, wrist = wave(t - 0.11) * first * a.side * own
+      if (collar[j]) turnBy([collar[j]!], Z, -a.side * 3.2 * swing * c)
       pose = runs ? hang(rig, pose, a, 2 + lean - 34 * c * swing, out + 3, 88 - 12 * c * swing, -7) : hang(rig, pose, a, 1 - 17 * c * swing, out, 15 - 11 * late * swing, out - Math.min(0.6 * out, 4))
-      if (a.end && !runs && !four) turnBy([a.end], X, 5 * wrist * swing)
+      if (a.end && !runs) turnBy([a.end], X, 5 * wrist * swing)
     }
     const feet = legs.map((l, k): Plant => ({ i: l.i, at: foot(k, own(k, t)), q: qmul(qaxis(X, -read(style.pitch, own(k, t)) * calm), l.q), side: l.knee })), pins = legs.filter((_, k) => own(k, t) < duty - 1e-6).map((l) => l.bone)
     return { t: t * lap, ease: "flow", pose: settle(rig, pose, feet).pose, ...(pins.length ? { pins } : {}) }

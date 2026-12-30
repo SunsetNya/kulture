@@ -33,6 +33,8 @@ export type Eyes = {
   /** Un valor suyo, por su nombre. `of`: de un objeto, de un material o de la escena. */
   get(of: "object" | "material" | "scene", id: string, what: string, t: number): Value | undefined
   mark(name: string): number | null
+  /** Lo que suena en la escena en ese segundo: cuánto, o los golpes que lleva y lo que hace del último. `id`: un sonido; sin él, todos. null: no hay ninguno que se llame así. */
+  hear(what: "level" | "hits", id: string | undefined, band: string | readonly [number, number], t: number): number | { count: number; ago: number } | null
 }
 
 /** De quién depende una cuenta: de dónde está algo, de su pose, de lo que ocupa o de uno de sus valores. */
@@ -59,10 +61,18 @@ const ASKS: { readonly [name: string]: { readonly on: Ref["on"]; readonly does: 
   get: { on: "value", does: "get('lampara', 'power'), get('caja', 'bevel.width'): cualquier valor de otro objeto, con el nombre con el que se anima" },
   mat: { on: "value", does: "mat('pantalla', 'emissiveStrength'): un valor de un material" },
 }
+/** Las que preguntan por lo que suena. */
+const HEARS: { readonly [name: string]: string } = {
+  sound: "sound('musica'): cuánto suena en ese instante, de 0 a 1; sound('musica', 'low'), solo los graves (low, mid, high, o [desde, hasta] en hercios); sound(), todo lo que haya",
+  beat: "beat('musica', 'low'): 1 justo en cada golpe, y se apaga en un cuarto de segundo",
+  beats: "beats('musica', 'low'): cuántos golpes van: beats('musica') % 2 va alternando",
+}
+/** ¿Hay en ese texto una cuenta que escucha? Entonces, lo que suena también cambia lo que se ve. */
+export const LISTENS = /\b(sound|beats?)\s*\(/
 /** Lo que se puede usar en una cuenta además de lo de los guiones, para la ayuda. */
 export const FORMULA_HELP: Readonly<Record<string, string>> = {
   value: "lo que valdría sin la cuenta (en position, su sitio en el mundo): value + 0.1", time: "el segundo de la escena", self: "él mismo: pos(self) en un valor que no sea su sitio",
-  ...Object.fromEntries(Object.entries(ASKS).map(([k, v]) => [k, v.does])), "scene": "scene('sunElevation'): un valor de la escena",
+  ...Object.fromEntries(Object.entries(ASKS).map(([k, v]) => [k, v.does])), ...HEARS, "scene": "scene('sunElevation'): un valor de la escena",
   mark: "mark('golpe'): el segundo de una marca", remap: "remap(x, a, b, c, d): lleva x de [a, b] a [c, d], sin salirse", ease: "ease(x, 'cubic-out'): el ritmo de anim.tween, de 0 a 1", noise: "noise(time * 2): va y viene sin repetirse, de −1 a 1",
 }
 
@@ -73,6 +83,12 @@ const fail = (message: string, hint?: string): never => { throw new (parseLater(
 const when = (t: unknown): number => (t === undefined ? now.t : num(t) ? Math.max(0, t) : fail("El instante es un número: los segundos de la escena."))
 const there = <T>(v: T | null | undefined, id: unknown): T => v ?? fail(`"${String(id)}" ya no existe.`)
 const placeOf = (id: unknown, t: number): Vec3 => { if (point(id)) return id as unknown as Vec3; const w = there(typeof id === "string" ? now.world(id, t) : null, id); return [w[12], w[13], w[14]] }
+
+const heard = <W extends "level" | "hits">(what: W, id: unknown, band: unknown, t: unknown): W extends "level" ? number : { count: number; ago: number } => {
+  if (id !== undefined && id !== null && typeof id !== "string") return fail("Di el sonido por su nombre: sound('musica'). Sin nombre, todos.")
+  if (band !== undefined && typeof band !== "string" && !(Array.isArray(band) && band.length === 2 && band.every(num))) return fail("El trozo es 'low', 'mid', 'high' o [desde, hasta], en hercios.")
+  return (now.hear(what, (id as string | null) ?? undefined, (band as string | [number, number] | undefined) ?? "all", when(t)) ?? fail(`No hay ningún sonido «${String(id)}».`)) as ReturnType<typeof heard<W>>
+}
 
 /** Los nombres que ve una cuenta: los de los guiones que no guardan nada (sin azar, que cambiaría según se pidiera) y las preguntas. */
 const globals: Map<string, unknown> = (() => {
@@ -94,6 +110,9 @@ const globals: Map<string, unknown> = (() => {
     get: (id: string, what: string, t?: unknown) => copied(now.get("object", id, what, when(t)) ?? fail(`"${id}" no tiene ningún «${what}».`)),
     mat: (id: string, what: string, t?: unknown) => copied(now.get("material", id, what, when(t)) ?? fail(`El material "${id}" no tiene ningún «${what}».`)),
     scene: (what: string, t?: unknown) => copied(now.get("scene", "", what, when(t)) ?? fail(`La escena no tiene ningún «${what}».`)),
+    sound: (id?: unknown, band?: unknown, t?: unknown) => heard("level", id, band, t),
+    beat: (id?: unknown, band?: unknown, t?: unknown) => { const { ago } = heard("hits", id, band, t); return ago < 1 ? Math.exp(-ago / 0.09) : 0 },
+    beats: (id?: unknown, band?: unknown, t?: unknown) => heard("hits", id, band, t).count,
     mark: (name: string) => now.mark(name) ?? fail(`No hay ninguna marca «${name}».`),
     remap: (x: unknown, a: unknown, b: unknown, c: unknown = 0, d: unknown = 1) => { if (![x, a, b, c, d].every(num)) return fail("remap necesita cinco números: remap(x, a, b, c, d)."); const u = b === a ? ((x as number) >= (b as number) ? 1 : 0) : Math.min(1, Math.max(0, ((x as number) - (a as number)) / ((b as number) - (a as number)))); return (c as number) + ((d as number) - (c as number)) * u },
     ease: (x: unknown, how: unknown = "smooth") => (num(x) ? pace(eases.get(how) ?? remember(how), x) : fail("ease necesita un número de 0 a 1.")),
@@ -152,7 +171,8 @@ export function formulaOf(text: string, path = "formula"): Formula {
   if (!last) return bad({ message: "está vacía.", at: 0 })
   if (last.k === "expr") program[program.length - 1] = { k: "return", e: last.e, at: last.at }
   const names = namesIn(program)
-  let timed = false, loose: string | null = null
+  const listens = LISTENS.test(text)
+  let timed = listens, loose: string | null = null
   walk(program, (n: Expr) => {
     if (n.k === "id" && n.name === "time") timed = true
     // A quién se pregunta se tiene que saber sin echar la cuenta: así se puede decir si dos cosas se persiguen
@@ -168,6 +188,7 @@ export function formulaOf(text: string, path = "formula"): Formula {
   // `scene('…')` no nombra a nadie, pero depende de un valor suyo
   const refs: Ref[] = names.map(({ id, of, on, what }) => ({ on, of, id, ...(what !== undefined ? { what } : {}) }))
   walk(program, (n: Expr) => { if (n.k === "call" && n.f.k === "id" && n.f.name === "scene") refs.push({ on: "value", of: "scene", id: "", what: n.args[0]?.k === "lit" ? String(n.args[0].v) : "*" }) })
+  if (listens) refs.push({ on: "value", of: "scene", id: "", what: "sounds" })
   const formula: Formula = {
     refs, timed: timed || names.some((x) => x.on === "place" && /\btravel\b/.test(text)),
     exec(eyes) {

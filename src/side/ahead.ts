@@ -12,6 +12,7 @@
 // - Si algo va mal (una operación que falla, un hilo que se cae) no se arregla nada: el guion se hace otra vez desde el principio sin adelantar, y el error sale
 //   donde tiene que salir. Es raro, y lo que ya se calculó se recuerda (core/memo.ts).
 
+import { windy } from "../core/force.ts"
 import { availableParallelism } from "node:os"
 import { MessageChannel, type MessagePort, type Worker, receiveMessageOnPort } from "node:worker_threads"
 import type { Obj, State } from "../core/doc.ts"
@@ -35,7 +36,7 @@ export const LEAVES = {
 const PLAIN: readonly string[] = ["name", "parent", "t", "r", "s", "visible", "tags", "materials", "smooth", "rev", "meshRev"]
 
 /** Lo que se manda. `flag`: sus señales. `ids`: los objetos que va a cambiar, o cómo se llama el nuevo. `from`: su objeto es el que dejó ese otro encargo, con lo que se le haya cambiado desde entonces (`Scene.now`). `whole`: va la escena entera. */
-export type Errand = { id: number; flag: Int32Array; op: string; home: string; p: Record<string, any>; given: string[]; ids: string[]; agent: string; from: number; whole: boolean; made: string | null }
+export type Errand = { id: number; flag: Int32Array; op: string; home: string; p: Record<string, any>; given: string[]; ids: string[]; agent: string; from: number; whole: boolean; made: string | null; /** Hay alguna fuerza en la escena (core/force.ts): quien la note tiene que ver toda. */ windy: boolean }
 export type Scene = { now: Partial<Obj> | null; objects: Map<string, Obj | null>; materials: State["materials"]; scene: State["scene"] }
 /** Lo que se contesta; los objetos van aparte. `blind`: ha mirado algo que no se le ha mandado. `orphan`: no tiene el objeto del que sale. `wrong`: hay que hacerlo todo sin adelantar. */
 export type Answer = { id: number; out?: Record<string, unknown>; warnings?: string[]; blind?: true; orphan?: true; wrong?: string; ms?: number }
@@ -306,7 +307,7 @@ export class Ahead {
     const flag = signals(2)
     flag[TODO] = 1
     // Con lo primero que se le manda en un rato, que tire lo que ya no usa nadie
-    for (const _ of hand.link.send({ id, flag, op: def.name, home: def.ahead!.home, p, given, ids, agent, from, whole, made: madeIn() }, doc, [], hand.jobs.size ? undefined : []));
+    for (const _ of hand.link.send({ id, flag, op: def.name, home: def.ahead!.home, p, given, ids, agent, from, whole, made: madeIn(), windy: windy(job.scene!.objects) }, doc, [], hand.jobs.size ? undefined : []));
     job.hand = hand
     job.flag = flag
     hand.jobs.set(id, job)

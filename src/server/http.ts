@@ -9,12 +9,13 @@ import { fileURLToPath } from "node:url"
 import type { Kulture } from "../engine.ts"
 import { Desk } from "../side/desk.ts"
 import { KultureError } from "../core/errors.ts"
+import { readGaze } from "../core/gaze.ts"
 import { stepAside } from "../core/manners.ts"
-import { VERSION } from "../core/version.ts"
 import { gzip } from "../core/zip.ts"
 import { COMMAND } from "../home.ts"
 import type { App } from "../update/app.ts"
 import { DEFAULT_PORT } from "./port.ts"
+import { Works, health } from "./works.ts"
 
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -89,7 +90,7 @@ function hostName(value: string): string {
 }
 
 /** Devuelve el motivo del rechazo, o null si la petición puede pasar. */
-export function rejectReason(req: Pick<IncomingMessage, "method" | "headers">, port: number): string | null {
+export function rejectReason(req: Pick<IncomingMessage, "method" | "headers"> & { url?: string }, port: number): string | null {
   const host = req.headers.host
   if (!host || !LOCAL_HOSTS.has(hostName(host))) return `Host no permitido: "${host ?? "(ninguno)"}". Kulture solo atiende a localhost.`
   const origin = req.headers.origin
@@ -103,6 +104,8 @@ export function rejectReason(req: Pick<IncomingMessage, "method" | "headers">, p
     }
     if (!ok) return `Origen no permitido: "${origin}". Solo el visor de Kulture puede hablar con el motor desde un navegador.`
   }
+  // Hace trabajar a la tarjeta: solo para el visor, no para una página de internet que lo ponga como si fuera una imagen
+  if (req.headers["sec-fetch-site"] === "cross-site" && /\/api\/live\b/.test(req.url ?? "")) return "La vista en directo es solo para el visor de Kulture."
   if (req.method === "POST") {
     const type = String(req.headers["content-type"] ?? "").toLowerCase()
     if (!type.startsWith("application/json")) return `Las peticiones POST tienen que ser JSON (Content-Type: application/json); llegó "${type || "(ninguno)"}".`
@@ -127,6 +130,7 @@ export async function startServer(k: Kulture, port = DEFAULT_PORT, app?: App, fi
   const viewerDir = join(home, "viewer") + sep
   const threeDir = join(home, "node_modules", "three") + sep
 
+  const works = new Works(k, () => (server.address() as { port: number } | null)?.port ?? port)
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost")
     const path = decodeURIComponent(url.pathname)
@@ -149,11 +153,28 @@ export async function startServer(k: Kulture, port = DEFAULT_PORT, app?: App, fi
         })
         return
       }
+      // ---------------- otro trabajo abierto en este ordenador: /trabajo/<puerto>/ y lo que se le pregunta. Solo mirar
+      const other = /^\/trabajo\/(\d{1,5})(\/events|\/api\/(?!app$|app\/|works)[^?]+)$/.exec(url.pathname)
+      if (other && req.method === "GET") {
+        const at = Number(other[1])
+        // Con la página recién abierta puede que aún no se le haya buscado
+        if (!works.has(at)) await works.list()
+        if (works.has(at)) return other[2] === "/events" ? works.events(at, req, res) : works.pass(at, other[2] + url.search, req, res)
+        return send(res, 404, { ok: false, error: { code: "not_found", message: `En el puerto ${at} no hay ningún Kulture abierto.` } })
+      }
       // ---------------- API
       if (path.startsWith("/api/")) {
         const name = path.slice(5)
         if (req.method === "GET") {
-          if (name === "health") return send(res, 200, { ok: true, kulture: VERSION, document: k.doc.name, objects: k.doc.state.objects.size })
+          if (name === "health") return send(res, 200, health(k))
+          // Los demás Kulture que haya abiertos en el ordenador
+          if (name === "works") return send(res, 200, { ok: true, works: await works.list() }, req)
+          if (name.startsWith("works/")) {
+            const p = works.picture(parseInt(name.slice(6)))
+            if (!p) return send(res, 404, { ok: false, error: { code: "not_found", message: "Todavía no hay ninguna imagen de ese trabajo." } })
+            res.writeHead(200, { "Content-Type": p.type, "Content-Length": p.data.length, "Cache-Control": "no-cache" })
+            return res.end(p.data)
+          }
           if (name === "state") return send(res, 200, await (url.searchParams.has("seq") ? desk.state(Number(url.searchParams.get("seq")), Number(url.searchParams.get("doc")) || undefined) : desk.state()), req)
           if (name === "help") return send(res, 200, k.help(url.searchParams.get("topic") ?? undefined), req)
           if (name === "app" && app) return send(res, 200, app.status())
@@ -182,6 +203,14 @@ export async function startServer(k: Kulture, port = DEFAULT_PORT, app?: App, fi
           if (name === "dress") {
             const { searchParams: p } = url, num = (k: string): number | undefined => (p.has(k) ? Number(p.get(k)) : undefined)
             return send(res, 200, await desk.dress({ seq: num("seq"), doc: num("doc"), file: p.get("file") ?? undefined }), req)
+          }
+          // La escena con la luz de verdad, desde donde mira la persona: los puntos tal cual, que del mismo ordenador llegan antes que comprimidos
+          if (name === "live") {
+            const { searchParams: p } = url, num = (k: string): number | undefined => (p.has(k) ? Number(p.get(k)) : undefined)
+            const shot = await desk.live(readGaze(p), { seq: num("seq"), doc: num("doc"), file: p.get("file") ?? undefined })
+            if (!shot) return send(res, 409, { ok: false, error: { code: "busy", message: "Hay un render en marcha, y ese va primero." } })
+            res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": shot.rgba.byteLength, "Cache-Control": "no-store", "X-Kulture-Size": `${shot.width},${shot.height}`, "X-Kulture-Seconds": shot.seconds.toFixed(3) })
+            return res.end(Buffer.from(shot.rgba.buffer, shot.rgba.byteOffset, shot.rgba.byteLength))
           }
           if (name === "film" || name === "film-sound") {
             const { searchParams: p } = url, num = (k: string): number | undefined => (p.has(k) ? Number(p.get(k)) : undefined)

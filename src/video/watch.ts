@@ -16,6 +16,8 @@ export type Note = {
   burnt: number
   /** De cada protagonista, qué parte de la imagen ocupa, y si lo corta el borde. */
   cast: { [id: string]: readonly [share: number, cut: boolean] }
+  /** Es una imagen que ya estaba en la carpeta: no se sabe qué hay en ella. */
+  blind?: true
 }
 export type Problem = { what: string; t: number; to?: number; objects?: string[]; why: string; try?: object }
 /** Con qué se ha hecho: para decir cómo arreglar lo que no esté bien. */
@@ -58,9 +60,9 @@ export class Watch {
   }
 
   /** Apunta el siguiente fotograma, en RGBA o RGB de 8 bits. `cast`: lo que se ve de cada protagonista. */
-  add(t: number, px: ArrayLike<number>, channels: 3 | 4, cast: readonly Seen[]): { note: Note; thumb: Uint8Array } {
+  add(t: number, px: ArrayLike<number>, channels: 3 | 4, cast: readonly Seen[] | null): { note: Note; thumb: Uint8Array } {
     const { width: w, height: h } = this, n = w * h, { thumb, ...light } = glance(px, w, h, channels, this.tw, this.th)
-    const note: Note = { t, ...light, cast: Object.fromEntries(cast.map((s) => [s.id, [s.pixels / n, s.pixels > 0 && (s.px[0] <= 0 || s.px[1] <= 0 || s.px[2] >= w - 1 || s.px[3] >= h - 1)] as const])) }
+    const note: Note = { t, ...light, ...(cast ? {} : { blind: true }), cast: Object.fromEntries((cast ?? []).map((s) => [s.id, [s.pixels / n, s.pixels > 0 && (s.px[0] <= 0 || s.px[1] <= 0 || s.px[2] >= w - 1 || s.px[3] >= h - 1)] as const])) }
     this.push(note, thumb)
     return { note, thumb }
   }
@@ -136,7 +138,7 @@ export class Watch {
     spell("oscuro", (i) => notes[i].light < 0.05 && !this.meant.has(i), 3, "La imagen está casi en negro.", ev === undefined ? {} : { try: { exposure: r3(ev + 1.5) } })
     spell("quemado", (i) => notes[i].burnt > 0.15 && !this.meant.has(i), 3, "Más de un 15 % de la imagen es blanco puro.", ev === undefined ? {} : { try: { exposure: r3(ev - 1) } })
     if (Math.max(...change) > 0.0003) spell("quieto", (i) => i > 0 && this.change[i] < 0.00006, fps * 1.2, "En todo ese rato no cambia nada.")
-    for (const id of new Set(notes.flatMap((x) => Object.keys(x.cast)))) {
+    if (!notes.some((x) => x.blind)) for (const id of new Set(notes.flatMap((x) => Object.keys(x.cast)))) {
       const share = notes.map((x) => x.cast[id]?.[0] ?? 0), most = Math.max(...share), objects = [id]
       if (most < 0.0002) {
         problems.push({ what: "no se ve", t: at(0), to: at(n - 1), objects, why: "No sale en ningún fotograma: queda fuera del cuadro o tapado." })

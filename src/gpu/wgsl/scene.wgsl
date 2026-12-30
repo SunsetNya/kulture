@@ -39,6 +39,9 @@ struct Scene {
   wide: u32, corner: u32,
   // Si cada píxel es un punto de una superficie (TEXEL en src/render/types.ts), dónde empiezan en `data`
   texels: u32, spare: u32,
+  // Las cámaras que no son la de siempre: `gaze` y `piece` de Glass (lens.wgsl)
+  gaze: vec4f,
+  piece: vec4f,
 }
 const F_FLOOR = 1u;
 /// Números por píxel detrás de la película: las partes de la imagen (PART_STRIDE en src/render/parts.ts) o lo que pone cada grupo de luces
@@ -63,6 +66,8 @@ const F_FLOOR_ELSEWHERE = 256u;
 const F_PARTED = 512u;
 /// La cámara mira a todas partes: la imagen es la esfera desenrollada
 const F_ROUND = 1024u;
+/// Un ojo de pez: del centro al borde, el mismo ángulo en cada píxel
+const F_FISH = 4096u;
 /// No hay cámara: cada píxel mira desde encima a un punto de una superficie, y ese punto cuenta como blanco y mate. Lo que sale es la luz que le llega
 const F_TEXELS = 2048u;
 /// Hay niebla, humo o fuego. Lo pone src/gpu/tracer.ts al compilar: sin ellos, ese código no llega a la tarjeta
@@ -96,16 +101,6 @@ fn F3(i: u32) -> vec3f { return vec3f(F(i), F(i + 1u), F(i + 2u)); }
 
 fn lum(c: vec3f) -> f32 { return dot(c, vec3f(0.2126, 0.7152, 0.0722)); }
 fn maxc(c: vec3f) -> f32 { return max(c.x, max(c.y, c.z)); }
-
-/// Lente que dobla las rectas (core/eye.ts, `bent` y `unbent`): a dónde va lo que debería caer en `q`, y de dónde viene lo que ha caído en `r`; los dos, en focales
-fn bentBy(b: vec2f, q: vec2f) -> vec2f { let s = dot(q, q); return q * (1.0 + s * (b.x + s * b.y)); }
-fn unbentBy(b: vec2f, p: vec2f) -> vec2f {
-  let r = length(p);
-  if ((b.x == 0.0 && b.y == 0.0) || r < 1e-6) { return p; }
-  var q = r;
-  for (var i = 0; i < 6; i++) { let s = q * q; q -= (q * (1.0 + s * (b.x + s * b.y)) - r) / max(0.05, 1.0 + s * (3.0 * b.x + 5.0 * s * b.y)); }
-  return p * (q / r);
-}
 
 // Base ortonormal alrededor de un vector unitario: devuelve la tangente; la bitangente es cross(n, t)
 fn tangentOf(n: vec3f) -> vec3f {

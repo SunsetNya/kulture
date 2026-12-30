@@ -176,6 +176,16 @@ export const KINDS: Record<ModifierType, Kind> = {
     },
     examples: [{ target: "estanque", type: "wave", height: 0.03, length: 0.4, center: [0, 0, 0], push: [0, 0, 1], fade: 2, speed: 0.6 }, { target: "bandera", type: "wave", height: 0.08, length: 0.7, speed: 1.2, where: { gradient: { axis: "x" } } }],
   },
+  sea: {
+    does: "Mar abierto: miles de olas a la vez, con la fuerza que les da el viento, crestas afiladas y las máscaras `espuma` y `cresta` para su material ({ mask: { mark: 'espuma' } }). En una malla tumbada y dividida. fluid.sea lo pone todo hecho.",
+    params: {
+      wind: S.num("Viento, en m/s: 3, rizada; 7, marejadilla; 12, marejada con borreguillos; 20, temporal.", { default: 8, min: 0.5, max: 45 }), toward: S.num("Hacia dónde sopla, en grados: 0, hacia +X; 90, hacia +Y.", { default: 0 }),
+      height: S.num("Altura de las olas grandes, en metros; sin ella, la que levanta ese viento.", { optional: true, min: 0, max: 40 }), length: S.num("De cresta a cresta en las grandes, en metros; sin ella, la que toca.", { optional: true, min: 0.05, max: 2000 }),
+      depth: S.num("Fondo, en metros: con poco, las olas van despacio y se empinan.", { default: 200, min: 0.05 }), chop: S.num("Crestas: 0, redondas; 1, como en el mar; más, muy picudas.", { default: 1, min: 0, max: 2 }), foam: S.num("Espuma: 0, nada; 1, la que toca con ese viento; 3, mucha.", { default: 1, min: 0, max: 6 }),
+      loop: S.num("Cada cuántos segundos se repite, sin que se note.", { default: 24, min: 1, max: 600 }), time: S.num("Por qué segundo va.", { default: 0 }), seed: S.int("Otro mar parecido.", { default: 1 }), speed: S.num("Se mueve solo, a este ritmo: 1, el de verdad; 0.5, a cámara lenta; 0, quieto.", { default: 1, min: 0, max: 20 }),
+    },
+    examples: [{ target: "agua", type: "sea", wind: 10, toward: 30 }],
+  },
   build: {
     does: "La malla aparece trozo a trozo: `shown` va de 0 (nada) a 1 (entera), y se anima. Al revés, se deshace.",
     params: {
@@ -305,6 +315,7 @@ function build(tx: Tx, o: Obj, type: ModifierType, p: Record<string, any>, old?:
     if (own.corner === "miter" && !profileShape(own.profile, own.segments).even) bad("corner", "A inglete, el perfil tiene que ser igual por los dos lados.", { hint: 'Usa corner: "round", o un perfil simétrico: "round", "cove", "steps", "bead".' })
   }
   if (own.where !== undefined) own.where = normalizeMask(own.where, "where")
+  if (type === "sea") delete own.speed
   if (type === "wave") { delete own.speed; if (own.push && v3.len(own.push) < 1e-9) bad("push", "`push` es una dirección: [0, 0, 1].", { received: own.push }) }
   if (type === "build") {
     if ((own.order === "mask") !== (own.mask !== undefined)) { if (own.mask !== undefined && p.order === undefined) own.order = "mask"; else if (own.order === "mask") bad("mask", "Con order: \"mask\", falta el dibujo: { noise: { size: 0.1 } }."); else delete own.mask }
@@ -406,14 +417,14 @@ function release(tx: Tx, ids: string[]): string[] {
   return out
 }
 
-/** Una onda que avanza sola: una cuenta en su fase, a tantos metros por segundo. Con 0 se queda donde esté. */
+/** Una onda, o un mar, que avanza sola: una cuenta en su fase, a tantos metros por segundo (el mar, en su tiempo). Con 0 se queda donde esté. */
 function flowing(tx: Tx, id: string, i: number, speed: number): void {
-  let o = tx.obj(id), m = o.modifiers[i] as Extract<Modifier, { type: "wave" }>, name = m.name
+  let o = tx.obj(id), m = o.modifiers[i] as Extract<Modifier, { type: "wave" | "sea" }>, name = m.name, sea = m.type === "sea"
   if (name === undefined) {
-    for (let n = 1; name === undefined || o.modifiers.some((x) => x.name === name); n++) name = n > 1 ? `wave-${n}` : "wave"
+    for (let n = 1; name === undefined || o.modifiers.some((x) => x.name === name); n++) name = n > 1 ? `${m.type}-${n}` : m.type
     o = tx.update(id, { modifiers: o.modifiers.with(i, { ...m, name } as Modifier) })
   }
-  const what = `modifiers.${stepOf(name)}.phase`, { [what]: _old, ...rest } = o.motion?.drives ?? {}, drives = speed ? { ...rest, [what]: { text: `value + time * ${Number((speed / m.length).toPrecision(6))}` } } : rest, { drives: _d, ...motion } = o.motion ?? {}
+  const what = `modifiers.${stepOf(name)}.${sea ? "time" : "phase"}`, { [what]: _old, ...rest } = o.motion?.drives ?? {}, drives = speed ? { ...rest, [what]: { text: `value + time * ${Number((m.type === "sea" ? speed : speed / m.length).toPrecision(6))}` } } : rest, { drives: _d, ...motion } = o.motion ?? {}
   tx.update(id, { motion: Object.keys(drives).length ? { ...motion, drives } : Object.keys(motion).length ? motion : undefined })
 }
 

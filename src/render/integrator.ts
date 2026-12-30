@@ -3,7 +3,7 @@
 // según el material. Corre igual en un hilo del motor y en los de trabajo; no reserva memoria por muestra.
 // Convenios, película y reglas: src/render/types.ts.
 
-import { unbent } from "../core/eye.ts"
+import { lineOf, pixelAngle, sideOf } from "./lens.ts"
 import { compileTexture, setFootprint } from "../tex/eval.ts"
 import { SURF, SURF_SIZE, type TexEval, type TexPrep } from "../tex/types.ts"
 import { WAVES, iorAt, waveWeight } from "./thinfilm.ts"
@@ -11,7 +11,7 @@ import { FACE, FACE_SIZE, faceAt } from "./face.ts"
 import { type Sieve, frameNow, openAt, sieve } from "./motion.ts"
 import { sample2D, sample1D, sampleOpacity, sampleWalk, insidePixel } from "./sampler.ts"
 import { AIM, AIM_SIZE, GLOWS, LIGHTS, SPOT_SIZE, aim, chances } from "./aim.ts"
-import { bsdfSample, bsdfAlbedo } from "./bsdf.ts"
+import { bsdfSample, bsdfAlbedo, strandOff } from "./bsdf.ts"
 import { shine } from "./glow.ts"
 import { LIGHT_STRIDE, dress, sampleLight, hitLights, sunsRadiance, lightWeight, lightCount, castsShadow, dimmed, picky } from "./lights.ts"
 import { aerialAlong, skyFrom } from "./aerial.ts"
@@ -38,7 +38,7 @@ const COMPILED = 1024
 export function makeContext(scene: PackedScene): TraceContext {
   // Con movimiento, la cámara y las luces cambian en cada camino: este hilo lleva las suyas
   if (scene.motion) scene = { ...scene, lights: scene.lights.slice(), camera: { ...scene.camera, eye: [...scene.camera.eye], right: [...scene.camera.right], up: [...scene.camera.up], forward: [...scene.camera.forward] } }
-  const env = makeEnv(scene.env, scene.envMap)
+  const env = makeEnv(scene.env, scene.envMap, true, (2 * scene.camera.tanX) / scene.width)
   const nLights = lightCount(scene.lights)
   const seen = new Map<TexPrep, number>()
   const prepOf = Int32Array.from(scene.objects, (o) => {
@@ -53,7 +53,7 @@ export function makeContext(scene: PackedScene): TraceContext {
     nLights,
     pick: new Float64Array(nLights + 1), chosen: false,
     // Lo que mide un píxel: crece con la distancia o, en ortográfica, es siempre lo mismo
-    pixelAngle: scene.camera.ortho || scene.camera.texels ? 0 : scene.camera.round ? (2 * Math.PI * scene.camera.tanX) / scene.width : (2 * scene.camera.tanX) / scene.width,
+    pixelAngle: scene.camera.ortho || scene.camera.texels ? 0 : pixelAngle(scene.camera, scene.width),
     pixelWidth: scene.camera.texels ? finest(scene.camera.texels) : scene.camera.ortho ? (2 * scene.camera.tanX) / scene.width : 0,
     envWeight: scene.env.strength > 0 ? env.power * 0.35 + 1e-6 : 0,
     sieves: sievesOf(scene),
@@ -102,7 +102,7 @@ const surf = new Float64Array(SURF_SIZE)
 const bs = new Float64Array(8), ls = new Float64Array(LS_SIZE), lh = new Float64Array(LS_SIZE)
 /** Dónde está el punto, y a dónde se apunta desde él (aim.ts). */
 const spot = new Float64Array(SPOT_SIZE), aimed = new Float64Array(AIM_SIZE)
-const u2 = new Float64Array(2), g3 = new Float64Array(3), a3 = new Float64Array(3), b3 = new Float64Array(3)
+const line = new Float64Array(6), u2 = new Float64Array(2), g3 = new Float64Array(3), a3 = new Float64Array(3), b3 = new Float64Array(3)
 // Resultado de un camino: [0..2] radiancia, [3] cuánto tapa el fondo (1 si tocó geometría), [4..6] albedo, [7..9] normal, [10] profundidad,
 // [12] qué hay en LIT, [13] objeto + 1, [14] si por un vidrio se ve el fondo y, entonces, [15..17] cuánto, por color
 const RES = new Float64Array(18)
@@ -1088,7 +1088,13 @@ function tracePath(ctx: Ctx, pixel: number, sample: number, ox: number, oy: numb
       t1y = -1
       t1z = 0
     }
-    if (surf[SURF.EXT] > 0 && surf[SURF.ANISOTROPY] > 0 && obj >= 0 && specChain) {
+    if (surf[SURF.EXT] > 0 && surf[SURF.GRAIN] > 3.5 && surf[SURF.ANISOTROPY] > 0 && obj >= 0) {
+      // Pelo: la hebra va por el lado largo del triángulo
+      const qx = fa[6] - fa[3], qy = fa[7] - fa[4], qz = fa[8] - fa[5], l1 = fa[3] ** 2 + fa[4] ** 2 + fa[5] ** 2, l2 = fa[6] ** 2 + fa[7] ** 2 + fa[8] ** 2, l3 = qx * qx + qy * qy + qz * qz, k = l3 > l1 && l3 > l2 ? 0 : l1 > l2 ? 3 : 6
+      const ax = k ? fa[k] : qx, ay = k ? fa[k + 1] : qy, az = k ? fa[k + 2] : qz, cx = ay * nz - az * ny, cy = az * nx - ax * nz, cz = ax * ny - ay * nx, cl = Math.sqrt(cx * cx + cy * cy + cz * cz)
+      if (cl > 1e-12) { t1x = cx / cl; t1y = cy / cl; t1z = cz / cl }
+      surf[SURF.GRAIN] = strandOff(2 * sample1D((pixel ^ 0x3c6ef372) >>> 0, sample, DIM.HASH + 60 + depth) - 1)
+    } else if (surf[SURF.EXT] > 0 && surf[SURF.ANISOTROPY] > 0 && obj >= 0 && specChain) {
       // Reflejo alargado: el eje y del marco sigue a la hebra (un eje del objeto, o en círculo alrededor de su Z)
       const W = frame!.worldToTex, grain = surf[SURF.GRAIN]
       let ax: number, ay: number, az: number
@@ -1329,8 +1335,7 @@ function tracePath(ctx: Ctx, pixel: number, sample: number, ox: number, oy: numb
 /** Traza las muestras [s0, s1) de cada píxel del rectángulo [x0, x1) × [y0, y1) y las suma en la película. */
 export function traceTile(context: TraceContext, film: Film, x0: number, y0: number, x1: number, y1: number, s0: number, s1: number): void {
   const ctx = context as Ctx
-  const scene = ctx.scene, cam = scene.camera, W = scene.width, H = scene.height, moving = !!scene.motion, cx = cam.crop?.x ?? 0, cy = cam.crop?.y ?? 0, [wide, corner] = scene.spot ?? [W, 0], { ended } = film
-  let ex = cam.eye[0], ey = cam.eye[1], ez = cam.eye[2]
+  const scene = ctx.scene, cam = scene.camera, W = scene.width, H = scene.height, moving = !!scene.motion, sided = !!cam.stereo, [wide, corner] = scene.spot ?? [W, 0], { ended } = film
   for (let y = y0; y < y1; y++)
     for (let x = x0; x < x1; x++) {
       const i = y * W + x
@@ -1340,39 +1345,14 @@ export function traceTile(context: TraceContext, film: Film, x0: number, y0: num
         if (moving) {
           // El instante de esta muestra, repartido por igual entre las del píxel
           openAt(scene, sample1D((pixel ^ 0x51633e2d) >>> 0, s, DIM.PIXEL))
-          ex = cam.eye[0]
-          ey = cam.eye[1]
-          ez = cam.eye[2]
         }
         sample2D(pixel, s, DIM.PIXEL, u2)
-        const u = ((x + insidePixel(u2[0])) / W) * 2 - 1 + cx, v = 1 - ((y + insidePixel(u2[1])) / H) * 2 + cy
-        // A dónde se desvía el píxel desde el centro de la imagen: el rayo o, en ortográfica, el sitio del que sale
-        let px = cam.tanX * u, py = cam.tanY * v
-        if (cam.bend) {
-          const k = unbent(cam.bend, px * px + py * py)
-          px *= k
-          py *= k
-        }
-        const sx = cam.right[0] * px + cam.up[0] * py, sy = cam.right[1] * px + cam.up[1] * py, sz = cam.right[2] * px + cam.up[2] * py
-        let dx = cam.forward[0], dy = cam.forward[1], dz = cam.forward[2], ox = ex, oy = ey, oz = ez
-        if (cam.ortho) {
-          ox += sx
-          oy += sy
-          oz += sz
-        } else {
-          dx += sx
-          dy += sy
-          dz += sz
-          const l = Math.sqrt(dx * dx + dy * dy + dz * dz)
-          dx /= l
-          dy /= l
-          dz /= l
-        }
-        if (cam.round) {
-          const across = u * cam.tanX * Math.PI, up = (v * cam.tanY * Math.PI) / 2, a = Math.cos(up) * Math.cos(across), b = Math.cos(up) * Math.sin(across), c = Math.sin(up)
-          dx = cam.forward[0] * a + cam.right[0] * b + cam.up[0] * c
-          dy = cam.forward[1] * a + cam.right[1] * b + cam.up[1] * c
-          dz = cam.forward[2] * a + cam.right[2] * b + cam.up[2] * c
+        const lit = lineOf(cam, (x + insidePixel(u2[0])) / W, (y + insidePixel(u2[1])) / H, sided ? sideOf(cam, (x + 0.5) / W, (y + 0.5) / H) : 0, line)
+        let ox = line[0], oy = line[1], oz = line[2], dx = line[3], dy = line[4], dz = line[5]
+        if (!lit) {
+          // Fuera del círculo de un ojo de pez: negro, o nada si la imagen es transparente
+          if (!scene.sheer) film.alpha[i]++
+          continue
         }
         if (cam.texels) {
           const T = cam.texels, o = i * TEXEL, nx = T[o + 3], ny = T[o + 4], nz = T[o + 5]
@@ -1394,13 +1374,13 @@ export function traceTile(context: TraceContext, film: Film, x0: number, y0: num
           sample2D((pixel ^ 0x2f6e2b1) >>> 0, s, DIM.PIXEL, u2)
           lensPoint(u2[0], u2[1], cam.blades, u2)
           const t = cam.focusD / (dx * cam.forward[0] + dy * cam.forward[1] + dz * cam.forward[2])
-          const lx = u2[0] * cam.lensR, ly = u2[1] * cam.lensR
+          const lx = u2[0] * cam.lensR, ly = u2[1] * cam.lensR, bx = ox, by = oy, bz = oz
           ox += cam.right[0] * lx + cam.up[0] * ly
           oy += cam.right[1] * lx + cam.up[1] * ly
           oz += cam.right[2] * lx + cam.up[2] * ly
-          dx = ex + dx * t - ox
-          dy = ey + dy * t - oy
-          dz = ez + dz * t - oz
+          dx = bx + dx * t - ox
+          dy = by + dy * t - oy
+          dz = bz + dz * t - oz
           const k = Math.sqrt(dx * dx + dy * dy + dz * dz)
           dx /= k
           dy /= k

@@ -1,6 +1,7 @@
 // Cosas blandas que caen: gelatina, goma, espuma, masa. Lo que se ve es la malla de siempre, que se aplasta, bota y tiembla. Con `record`
 // queda la caída entera: el sitio y el giro, como un movimiento, y lo que cambia de forma, en unas pocas formas clave.
 
+import { forcesFor } from "../core/force.ts"
 import { type Mat4, type Vec3, m4, r3, rv, v3 } from "../math/vec.ts"
 import { type Tx, defineOp } from "../core/ops.ts"
 import { S } from "../core/schema.ts"
@@ -118,9 +119,10 @@ defineOp({
         for (const key of mesh.edges().keys()) { const [a, b] = mesh.edgeFromKey(key); edge = Math.max(edge, v3.dist(m4.point(W, mesh.vert(a)), m4.point(W, mesh.vert(b)))) }
         if (edge > Math.max(...size) / 2.5) tx.warnings.push(`"${root.id}" tiene caras tan grandes que no se verá doblarse: pártelas antes con mesh.refine { target: "${root.id}", size: ${r3(Math.max(...size) / 10)} }.`)
       }
+      const forces = forcesFor(tx.state, root.id, start, p.seconds)
       const verts = new Float64Array(mesh.nv * 3), side = Math.max(0.3, 2 * Math.max(...size)) + v3.len(push) * p.seconds, near = still.filter((x) => { const b = worldBox(at.state, x); return [0, 1].every((k) => b.min[k] <= box.max[k] + side && b.max[k] >= box.min[k] - side) && b.min[2] <= box.max[2] + 0.5 * side })
       for (let v = 0; v < mesh.nv; v++) verts.set(m4.point(W, mesh.vert(v)), v * 3)
-      const cubed = p.detail ?? cubes(size), job: SoftJob = { verts, more: between(o, W, Math.max(...size) / cubed / 2), inside: insideOf(o, W), soft, collider: buildCollider(near.map((x) => ({ mesh: evaluatedMesh(x), world: worldMatrix(at.state, x) }))), ground, gravity: 9.81, v: push, w: v3.scale(spinOf(root.id, ids), Math.PI / 180), seconds: p.seconds, fps: FPS, detail: cubed, density: heavy(root.id, ids), skin: roots.length > 1 ? buildCollider([{ mesh: evaluatedMesh(o), world: W }]) : null }
+      const cubed = p.detail ?? cubes(size), job: SoftJob = { verts, more: between(o, W, Math.max(...size) / cubed / 2), inside: insideOf(o, W), soft, collider: buildCollider(near.map((x) => ({ mesh: evaluatedMesh(x), world: worldMatrix(at.state, x) }))), ground, gravity: 9.81, ...(forces ? { forces } : {}), v: push, w: v3.scale(spinOf(root.id, ids), Math.PI / 180), seconds: p.seconds, fps: FPS, detail: cubed, density: heavy(root.id, ids), skin: roots.length > 1 ? buildCollider([{ mesh: evaluatedMesh(o), world: W }]) : null }
       return { root, o, W, size, mesh, verts, job }
     }), results = solver().squashAll(cast.map((c) => c.job))
     for (const [k, { root, o, W, size, mesh, verts }] of cast.entries()) {

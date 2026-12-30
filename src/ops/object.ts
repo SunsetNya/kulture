@@ -179,7 +179,7 @@ export function copyTree(tx: TxT, src: Obj, parent: string | null, name: (o: Obj
   // En los proyectos de antes, un modelo guardado tenía ocultas sus piezas una a una
   const stored = !src.visible && all.every((o) => !o.visible)
   for (const o of all) {
-    const c = tx.add({ name: name(o), kind: o.kind, visibleTo: o.visibleTo, role: o.role, mesh: o.mesh, clay: o.clay, light: o.light, camera: o.camera, volume: o.volume, curve: o.curve, source: o.source, component: o.component, rig: o.rig, skin: o.skin, texFrame: o.texFrame, pattern: o.pattern, uv: o.uv, sheets: o.sheets, marks: o.marks, morphs: o.morphs, motion: o.motion, t: [...o.t], r: [...o.r], s: [...o.s], parent: o === src ? parent : map.get(o.parent!)!, materials: [...o.materials], smooth: o.smooth, tags: [...o.tags] })
+    const c = tx.add({ name: name(o), kind: o.kind, visibleTo: o.visibleTo, role: o.role, mesh: o.mesh, clay: o.clay, light: o.light, camera: o.camera, volume: o.volume, force: o.force, curve: o.curve, source: o.source, component: o.component, rig: o.rig, skin: o.skin, texFrame: o.texFrame, pattern: o.pattern, uv: o.uv, sheets: o.sheets, marks: o.marks, morphs: o.morphs, motion: o.motion, t: [...o.t], r: [...o.r], s: [...o.s], parent: o === src ? parent : map.get(o.parent!)!, materials: [...o.materials], smooth: o.smooth, tags: [...o.tags] })
     const visible = o === src || o.visible || (stored && !tools.has(o.id))
     // La lista de modificadores es la misma, no otra igual: así las copias comparten también la malla evaluada
     if (o.modifiers.length || !visible) tx.update(c.id, { modifiers: o.modifiers, visible })
@@ -188,6 +188,8 @@ export function copyTree(tx: TxT, src: Obj, parent: string | null, name: (o: Obj
   // Las copias de mallas vinculadas siguen a la copia de su esqueleto, y sus modificadores a la de su herramienta o su curva, si también se copió
   for (const id of map.values()) {
     const c = tx.obj(id), modifiers = remapLinks(c.modifiers, map)
+    // La copia de una fuerza empuja a las copias de lo suyo, si van con ella
+    if (c.force?.on?.some((x) => map.has(x))) tx.update(id, { force: { ...c.force, on: c.force.on.map((x) => map.get(x) ?? x) } })
     if (c.component) tx.update(id, { component: remapComponent(c.component, map) })
     if (c.source?.guide && map.has(c.source.guide.id)) tx.update(id, { source: onCurve(c.source, map.get(c.source.guide.id)!) })
     if (c.skin && map.has(c.skin.rig)) tx.update(id, { skin: { ...c.skin, rig: map.get(c.skin.rig)! } })
@@ -345,6 +347,8 @@ function rename(tx: TxT, o: Obj, name: string): Obj {
   if (layers !== kept) tx.setScene({ layers })
   const marks = marksAfter(tx.scene.marks, oldId, id)
   if (marks !== tx.scene.marks) tx.setScene({ marks })
+  // Lo que nota una fuerza
+  for (const c of [...tx.objects.values()]) if (c.kind === "empty" && c.force?.on?.includes(oldId)) tx.update(c.id, { force: { ...c.force, on: c.force.on.map((x) => (x === oldId ? id : x)) } })
   // Las mallas vinculadas a un esqueleto lo siguen por su id
   for (const c of [...tx.objects.values()]) if (c.skin?.rig === oldId) tx.update(c.id, { skin: { ...c.skin, rig: id } })
   // Y la piel que tapaba una prenda, a la prenda

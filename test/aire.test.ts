@@ -225,7 +225,7 @@ test("al exportar se dice lo que no va en el archivo, y la ayuda se encuentra po
   const k = made([{ op: "mesh.box", name: "caja" }, { op: "volume.create", name: "humo", at: "caja" }]), r = (await k.io({ action: "export", file: "caja.glb" } as any)) as any
   assert.match(r.warnings.join(" "), /"humo" no va en el archivo/)
   for (const w of ["fog", "smoke", "fire", "air"]) assert.ok((k.help(w) as any).beams, w)
-  assert.equal((k.help("volume") as any).ops.length, 3, "crear, cambiar y simular")
+  assert.equal((k.help("volume") as any).ops.length, 5, "crear, cambiar, simular, abrir y sacar la malla")
   for (const w of ["explosion", "llamas"]) assert.ok((k.help(w) as any).simulate, w)
 })
 

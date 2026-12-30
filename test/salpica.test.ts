@@ -111,9 +111,11 @@ test("con el obturador abierto deja estela, y la receta no pesa ni en el archivo
   const shot = planShot(s, { from: 1.02, to: 1.2 }, { camera: "c", view: { azimuth: 0, elevation: 0 }, aspect: 1, named: String }); assert.equal(shot.loop, false)
   // Sus triángulos salen hechos: son los de siempre
   const m = first.mesh!, mine = shownTriangles(first), plain = toTriangles(m.withPositions(m.P), 180), normal = (t: typeof mine, c: number) => [0, 1, 2].map((q) => t.N[t.corner[c] * 3 + q]); assert.equal(mine.corner.length, plain.corner.length)
+  // La media de sus caras, por lo que mide cada una, echada aquí: la de toTriangles aparta además las caras planas (flatPull)
+  const mean = new Float64Array(m.nv * 3); for (let f = 0; f < m.nf; f++) { const n = m.faceNormal(f), w = m.faceArea(f); for (let i = m.FO[f]; i < m.FO[f + 1]; i++) for (let q = 0; q < 3; q++) mean[m.FV[i] * 3 + q] += n[q] * w }
   // En el filo de la lámina, donde se dobla sobre sí misma, no hay una media con la que comparar: ahí cada cara va por su lado
   const looks = new Uint8Array(m.nv); for (const v of plain.vert) looks[v]++
-  const turns: number[] = []; let seenOnes = 0; for (let c = 0; c < mine.corner.length; c += 97) { const f = Math.floor(c / 3); if (m.faceArea(f) < 1e-9) continue; seenOnes++; if (looks[plain.vert[plain.corner[c]]] > 1) continue; const [a, b] = [normal(mine, c), normal(plain, c)]; turns.push(a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) }
+  const turns: number[] = []; let seenOnes = 0; for (let c = 0; c < mine.corner.length; c += 97) { const f = Math.floor(c / 3); if (m.faceArea(f) < 1e-9) continue; seenOnes++; if (looks[plain.vert[plain.corner[c]]] > 1) continue; const a = normal(mine, c), v = plain.vert[plain.corner[c]] * 3, l = Math.hypot(mean[v], mean[v + 1], mean[v + 2]) || 1; turns.push((a[0] * mean[v] + a[1] * mean[v + 1] + a[2] * mean[v + 2]) / l) }
   // En la tela miran hacia donde mira la lámina, no hacia la media de sus caras: parecido, y sin pliegues
   turns.sort((a, b) => a - b); assert.ok(turns.length > 0.9 * seenOnes && turns[0] > 0.45 && turns[Math.floor(0.05 * turns.length)] > 0.88, `${turns.length} ${turns[0]} ${turns[Math.floor(0.05 * turns.length)]}`)
   // Ida y vuelta por un archivo, sin la malla: sale de la receta

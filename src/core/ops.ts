@@ -140,6 +140,10 @@ const HABITS: Record<string, string> = {
   pour: "fluid.pour", "fluid.flow": "fluid.pour", "fluid.simulate": "fluid.pour", "liquid.pour": "fluid.pour", splash: "fluid.splash", "fluid.burst": "fluid.splash", "fluid.explode": "fluid.splash", "fluid.cut": "fluid.splash", "fluid.slice": "fluid.splash", "fluid.throw": "fluid.splash", "fluid.crown": "fluid.splash", "fluid.spray": "fluid.splash", "liquid.splash": "fluid.splash", burst: "fluid.splash", crown_splash: "fluid.splash", water_balloon: "fluid.splash", spill: "fluid.slosh", slosh: "fluid.slosh", "liquid.slosh": "fluid.slosh", "fluid.move": "fluid.slosh", "fluid.follow": "fluid.slosh", ripple: "fluid.slosh",
   unwrap: "uv.unwrap", "mesh.unwrap": "uv.unwrap", smart_project: "uv.unwrap", smart_uv: "uv.unwrap", "uv.smart_project": "uv.unwrap", "uv.create": "uv.unwrap", seams: "uv.unwrap", "uv.seams": "uv.unwrap", "uv.pack": "uv.unwrap", project_uv: "uv.project", "uv.planar": "uv.project", "uv.cylinder": "uv.project", "uv.sphere": "uv.project", "uv.move": "uv.transform", "uv.rotate": "uv.transform", "uv.scale": "uv.transform", "uv.fit": "uv.transform",
   fill: "fluid.fill", liquid: "fluid.fill", fluid: "fluid.fill", water: "fluid.fill", "liquid.fill": "fluid.fill", "fluid.create": "fluid.fill",
+  vdb: "volume.load", openvdb: "volume.load", "volume.import": "volume.load", "mesh.volume": "volume.mesh", "volume.to_mesh": "volume.mesh", isosurface: "volume.mesh",
+  data_transfer: "mesh.transfer", transfer: "mesh.transfer", "mesh.copy_uv": "mesh.transfer", "uv.transfer": "mesh.transfer", "uv.copy": "mesh.transfer", "morph.transfer": "mesh.transfer", "rig.transfer": "mesh.transfer",
+  crowd: "anim.crowd", people: "anim.crowd", multitud: "anim.crowd", gente: "anim.crowd", flock: "anim.crowd", "rig.crowd": "anim.crowd", gallop: "anim.gait", "anim.gallop": "anim.gait", "anim.trot": "anim.gait",
+  footprints: "mesh.tread", footprint: "mesh.tread", tracks: "mesh.tread", trail: "mesh.tread", huellas: "mesh.tread", dynamic_paint: "mesh.tread", "mesh.footprints": "mesh.tread", "mesh.tracks": "mesh.tread",
   soft: "soft.drop", softbody: "soft.drop", soft_body: "soft.drop", jelly: "soft.drop", squash: "soft.drop", jiggle: "soft.drop", deform: "soft.drop",
   title: "title.add", caption: "title.add", "text.overlay": "title.add", overlay: "title.add", lower_third: "title.add", credits: "title.add", "title.create": "title.add", subtitles: "title.subtitles", captions: "title.subtitles", "title.captions": "title.subtitles", karaoke: "title.subtitles", "title.set": "title.update", "title.remove": "title.delete",
   particles: "particles.emit", particle: "particles.emit", "particles.create": "particles.emit", "particles.add": "particles.emit", "particle.emit": "particles.emit", "particle.create": "particles.emit", "particles.simulate": "particles.emit", emitter: "particles.emit", emit: "particles.emit", sparks: "particles.emit", embers: "particles.emit", rain: "particles.emit", snowfall: "particles.emit", confetti: "particles.emit", fireflies: "particles.emit", falling_leaves: "particles.emit",
@@ -305,7 +309,7 @@ export class Tx {
   /** Por cada nombre, el primer número que puede estar libre: con mil copias no se cuenta mil veces desde el 2. */
   private taken = new Map<string, number>()
 
-  add(init: { name: string; kind?: Obj["kind"]; visibleTo?: Obj["visibleTo"]; role?: Obj["role"]; mesh?: PolyMesh; clay?: ClayDef; light?: LightDef; camera?: CameraDef; volume?: Obj["volume"]; curve?: Obj["curve"]; source?: Obj["source"]; component?: Obj["component"]; rig?: Obj["rig"]; skin?: Obj["skin"]; texFrame?: Obj["texFrame"]; pattern?: Obj["pattern"]; uv?: Obj["uv"]; sheets?: Obj["sheets"]; marks?: Obj["marks"]; morphs?: Obj["morphs"]; motion?: Obj["motion"]; t?: Vec3; r?: Vec3; s?: Vec3; parent?: string | null; visible?: boolean; materials?: string[]; smooth?: number; tags?: string[] }): Obj {
+  add(init: { name: string; kind?: Obj["kind"]; visibleTo?: Obj["visibleTo"]; role?: Obj["role"]; mesh?: PolyMesh; clay?: ClayDef; light?: LightDef; camera?: CameraDef; force?: Obj["force"]; volume?: Obj["volume"]; curve?: Obj["curve"]; source?: Obj["source"]; component?: Obj["component"]; rig?: Obj["rig"]; skin?: Obj["skin"]; texFrame?: Obj["texFrame"]; pattern?: Obj["pattern"]; uv?: Obj["uv"]; sheets?: Obj["sheets"]; marks?: Obj["marks"]; morphs?: Obj["morphs"]; motion?: Obj["motion"]; t?: Vec3; r?: Vec3; s?: Vec3; parent?: string | null; visible?: boolean; materials?: string[]; smooth?: number; tags?: string[] }): Obj {
     const id = this.uniqueId(init.name)
     const rev = nextRev()
     const o: Obj = {
@@ -331,6 +335,7 @@ export class Tx {
       ...(init.light ? { light: init.light } : {}),
       ...(init.camera ? { camera: init.camera } : {}),
       ...(init.volume ? { volume: init.volume } : {}),
+      ...(init.force ? { force: init.force } : {}),
       ...(init.source ? { source: init.source } : {}),
       ...(init.component ? { component: init.component } : {}),
       ...(init.curve ? { curve: init.curve } : {}),
@@ -500,6 +505,7 @@ export function summarize(state: State, o: Obj) {
     ...(o.light ? { light: { type: o.light.type, power: r3(o.light.power), ...(o.light.aim ? { aimsAt: rv(o.light.aim) } : {}) } } : {}),
     ...(o.camera ? { camera: { ...(o.camera.ortho ? { ortho: r3(o.camera.ortho) } : { lens: o.camera.lens }), ...(o.camera.aim ? { aimsAt: rv(o.camera.aim) } : {}), ...(state.scene.camera === o.id ? { active: true } : {}) } } : {}),
     ...(o.volume ? { volume: { shape: o.volume.shape, opacity: r3(o.volume.opacity), ...(o.volume.glow ? { glow: r3(o.volume.glow.strength) } : {}) } } : {}),
+    ...(o.force ? { force: { kind: o.force.kind, strength: r3(o.force.strength), ...(o.force.radius ? { radius: r3(o.force.radius) } : {}) } } : {}),
     ...(o.component ? { component: o.component.recipe.id, args: valuesOf(o.component), pieces: Object.keys(o.component.made).length } : {}),
     ...(o.curve ? { curve: { length: r3(worldCurve(state, o).length), points: o.curve.points.length, ...(o.curve.closed ? { closed: true } : {}) } } : {}),
     ...(o.rig ? { rig: { bones: o.rig.bones.length, ...(Object.keys(o.rig.pose).length ? { posed: Object.keys(o.rig.pose).length } : {}), ...(Object.keys(o.rig.clips).length ? { clips: Object.keys(o.rig.clips) } : {}) } } : {}),
@@ -580,6 +586,7 @@ export function viewRecord(state: State, o: Obj) {
     clay: !!o.clay,
     ...(o.light ? { light: o.light } : {}),
     ...(o.camera ? { camera: o.camera } : {}),
+    ...(o.force ? { force: o.force } : {}),
     ...(o.volume ? { volume: { ...toldVolume(o.volume), body: undefined } } : {}),
     ...(o.curve ? { curve: { points: worldCurve(state, o).route.points.map((p) => p.map((v) => Math.round(v * 1e5) / 1e5)), closed: o.curve.closed } } : {}),
     ...(o.component ? { component: { recipe: o.component.recipe.id, args: valuesOf(o.component) } } : {}),
@@ -1067,7 +1074,8 @@ export function attempt(from: State, req: BatchRequest, emit: Emit = () => {}, b
     ...(tx.removed.size ? { removed: idRanges(tx.removed).slice(0, 100) } : {}),
     ...(tx.warnings.length ? { warnings: tx.warnings } : {}),
   }
-  const different = [...new Set(labels)], label = labels.length <= 3 ? labels.join(", ") : body ? `Guion: ${different.slice(0, 3).join(", ")}${different.length > 3 ? "…" : ""}` : `${labels.slice(0, 3).join(", ")} y ${labels.length - 3} más`
+  // Lo que se ha hecho, sin repetirlo: tres cajas seguidas son «Crear caja»
+  const different = [...new Set(labels)], label = `${different.slice(0, 3).join(", ")}${different.length > 3 ? "…" : ""}`
   if (what && looks && elapsed() > WORTH) remember(what, from, looks, { state, touched: [...tx.touched], removed: [...tx.removed], materials: [...tx.materialsTouched], scene: tx.sceneTouched, ops: opNames, label, answer })
   if (req.dryRun) return { answer: { ...answer, dryRun: true, ms: elapsed() } }
   // Sin operaciones también puede haber cambiado algo: la biblioteca de los guiones

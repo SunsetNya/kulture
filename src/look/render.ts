@@ -163,8 +163,10 @@ function depthRange(e: Eye, box: Box): { near: number; far: number } {
 }
 /** La misma cámara que usará el render. `box`: lo que hay en la escena, para saber hasta dónde llega. */
 function cameraThrough(e: Eye, box: Box, width: number): Camera {
-  const dir = v3.neg(e.forward), { near, far } = depthRange(e, box)
-  const proj: Mat4 = e.ortho ? m4.orthographic(e.tanX, e.tanY, near, far) : [1 / e.tanX, 0, 0, 0, 0, 1 / e.tanY, 0, 0, 0, 0, (far + near) / (near - far), -1, 0, 0, (2 * far * near) / (near - far), 0]
+  // La lente corrida es una pirámide torcida: su centro cae a un lado
+  const dir = v3.neg(e.forward), { near, far } = depthRange(e, box), [sx, sy] = e.shift ?? [0, 0]
+  const proj: Mat4 = e.ortho ? m4.orthographic(e.tanX, e.tanY, near, far) : [1 / e.tanX, 0, 0, 0, 0, 1 / e.tanY, 0, 0, sx, sy, (far + near) / (near - far), -1, 0, 0, (2 * far * near) / (near - far), 0]
+  if (e.ortho) (proj[12] -= sx), (proj[13] -= sy)
   const view = m4.lookAt(e.eye, v3.add(e.eye, e.forward), e.up)
   return { view, proj, vp: m4.mul(proj, view), eye: e.eye, dir, right: e.right, up: e.up, ortho: e.ortho, metersPerPixel: e.ortho ? (2 * e.tanX) / width : null, radius: Math.max(1e-3, v3.len(boxSize(box)) / 2) }
 }
@@ -732,7 +734,7 @@ function viewOf(state: State, o: LookOptions, stage: Stage, paper: Paper) {
   }
 
   // Curvas: como los huesos, a través de lo que las tape
-  const lined = o.bones === false ? { spots: [], numbers: [] } : drawLines(state, stage.lines, new Set(focusIds), { W, H, ss, ortho: cam.ortho, eye: cam.eye, dir: cam.dir, grain: cam.metersPerPixel ?? tan, near: cam.radius * 1e-3, color, depth, project })
+  const lined = drawLines(state, o.bones === false ? stage.lines.filter((x) => x.id.startsWith("~")) : stage.lines, new Set(focusIds), { W, H, ss, ortho: cam.ortho, eye: cam.eye, dir: cam.dir, grain: cam.metersPerPixel ?? tan, near: cam.radius * 1e-3, color, depth, project })
   boneTags.push(...lined.numbers)
 
   // Reducción 2x2 → imagen final

@@ -6,6 +6,7 @@
 // La tela resiste mucho al estirarla en la dirección de los hilos y poco al sesgo (`shear`), y casi nada al doblarla
 // (`bend`): de esas tres cifras sale el aspecto de cada tejido.
 
+import { Field, type Placeds } from "../core/force.ts"
 import { type Vec3, hypot } from "../math/vec.ts"
 import { PolyMesh } from "../mesh/mesh.ts"
 import { refine } from "../mesh/refine.ts"
@@ -65,6 +66,8 @@ export type ClothJob = {
   keep?: number
   /** Viento, en m/s, y cuánto racheado lleva: 0, parejo; 1, a golpes. */
   wind?: { readonly v: Vec3; readonly gust: number }
+  /** Las fuerzas de la escena que nota (core/force.ts). */
+  forces?: Placeds
   /** Apuntar cómo va, tantas veces por segundo. Se calcula de una vez, con una sola malla: así va seguido de principio a fin. `from`: desde qué segundo se apunta. */
   film?: { readonly fps: number; readonly from: number }
   /**
@@ -88,6 +91,7 @@ export type ClothResult = {
 }
 
 const FRAME = 1 / 60, SUBSTEPS = 12
+const CALM: NonNullable<ClothJob["wind"]> = { v: [0, 0, 0], gust: 0 }
 
 /** Los números de 0 a `n`, en un orden cualquiera pero siempre el mismo. */
 function scattered(n: number, b: number, c: number): Int32Array {
@@ -285,6 +289,7 @@ export function rounding(m: PolyMesh): { mesh: PolyMesh; loop: (x: ArrayLike<num
 /** Una resolución: mueve `x` hasta que se queda quieta o se acaba el tiempo. */
 const relax = (...all: Parameters<typeof fall>): ReturnType<typeof fall> => scratch(() => fall(...all))
 function fall(job: ClothJob, m: PolyMesh, x: Float64Array, origin: Float64Array, asked: number, seconds: number, first: boolean, watch?: (time: number) => void): { seconds: number; still: boolean; speed: number } {
+  const field = job.forces ? new Field(job.forces) : null, tug = field?.pulls || field?.thicks ? new Float32Array(m.nv * 4) : null
   const { fabric, gravity, moving } = job, collider = moving ? (moving.walls?.now ?? null) : job.collider, nv = m.nv, nf = m.nf, FV = Int32Array.from(m.FV), P = m.P, dt = FRAME / SUBSTEPS, dt2 = dt * dt
 
   // Masa de cada vértice: un tercio de los triángulos que lo tocan
@@ -509,7 +514,13 @@ function fall(job: ClothJob, m: PolyMesh, x: Float64Array, origin: Float64Array,
     // Al final se frena, para que se asiente
     const time = frame / frames, drag = 1 / (1 + (watch ? 0.8 : time < 0.4 ? 1 : time < 0.75 ? 5 : 12) * dt), last = nv * VERT
     if (job.keep) bends()
-    const gusts = job.wind && moving ? blowing(job.wind, frame * FRAME, F, org, FV, nf) : null
+    const held = !!(job.wind && moving), gusts = held || field?.airy ? blowing(job.wind ?? CALM, frame * FRAME, F, org, FV, nf) : null
+    // Lo que hacen las fuerzas de la escena en este fotograma: el aire, a cada cara; lo que tira y lo que frena, a cada punto
+    if (field) {
+      field.at(frame * FRAME)
+      if (field.airy) for (let f = 0; f < nf; f++) { const a = FV[f * 3] * 4; field.air(F[a] + org[0], F[a + 1] + org[1], F[a + 2] + org[2], gusts!, f * 3) }
+      if (tug) { tug.fill(0); for (let i = 0; i < nv; i++) { const a = i * 4, x = F[a] + org[0], y = F[a + 1] + org[1], z = F[a + 2] + org[2]; if (field.pulls) field.pull(x, y, z, tug, a); if (field.thicks) tug[a + 3] = field.thick(x, y, z) } }
+    }
     /** Con quién va cada uno de los que tocan, `k` veces (1, hacia delante; −1, de vuelta). */
     const along = (k: number): void => { for (let q = 0, at = TOUCHES / 4, d = O / 4; q < pushed * 4; q += 4, at += TOUCH / 4) { const v = d + I[at] / 4; F[v] += k * carry[q]; F[v + 1] += k * carry[q + 1]; F[v + 2] += k * carry[q + 2] } }
     for (let s = 0; s < SUBSTEPS; s++) {
@@ -524,7 +535,12 @@ function fall(job: ClothJob, m: PolyMesh, x: Float64Array, origin: Float64Array,
         if (push > 0) steps.inflate(FACES, PINS, V, push)
       }
       // En una prenda en marcha, de un soplo por fotograma: son miles de caras y se mueve lo mismo
-      if (job.wind && (!gusts || s === 0)) blow(job.wind, frame * FRAME + s * dt, F, V / 4, org, FV, nf, gusts ? FRAME : dt, gusts)
+      if ((job.wind || field?.airy) && (!held || s === 0)) blow(job.wind ?? CALM, frame * FRAME + s * dt, F, V / 4, org, FV, nf, held ? FRAME : dt, gusts)
+      if (tug) for (let i = 0, v = V / 4; i < nv; i++, v += 4) {
+        if (!F[i * 4 + 3]) continue
+        const k = tug[i * 4 + 3] ? Math.exp(-tug[i * 4 + 3] * dt) : 1
+        for (let e = 0; e < 3; e++) F[v + e] = (F[v + e] + tug[i * 4 + e] * dt) * k
+      }
       steps.advance(X, last, V, O, gravity[0] * dt, gravity[1] * dt, gravity[2] * dt, dt, drag, maxSpeed)
       steps.bends(BENDS, bendEnd)
       steps.threads(EDGES, edgeEnd)
@@ -557,7 +573,7 @@ function fall(job: ClothJob, m: PolyMesh, x: Float64Array, origin: Float64Array,
       watch((frame + 1) * FRAME)
     }
     quiet = speed < 0.012 ? quiet + 1 : 0
-    if (quiet >= (watch ? 30 : 8) && !job.wind && !moving && frame > 20 && time > (pins.length ? 0.62 : 0.15)) {
+    if (quiet >= (watch ? 30 : 8) && !job.wind && !field && !moving && frame > 20 && time > (pins.length ? 0.62 : 0.15)) {
       frame++
       break
     }

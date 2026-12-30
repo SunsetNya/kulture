@@ -2,6 +2,7 @@
 // deforma; ella la sigue. Da igual cómo esté hecha la malla: basta con que encierre algo. Cada tetraedro resiste a cambiar de forma y de
 // volumen (Macklin y Müller, 2021: neohookeano con dinámica basada en posiciones) y lo que choca son los puntos de la superficie.
 
+import { AIR_WEIGHT, Field, type Placeds } from "../core/force.ts"
 import { hypot } from "../math/vec.ts"
 import type { Vec3 } from "../math/vec.ts"
 import { type Collider, CONTACTS, DEPTH, contactsOf } from "../cloth/collider.ts"
@@ -19,6 +20,8 @@ export type Soft = {
   readonly friction: number
   /** Cuánto se queda deformado: 0, nada; 1, del todo (la masa). */
   readonly keep: number
+  /** Kilos por metro cúbico, para saber cuánto lo mueve el aire. */
+  readonly kg: number
 }
 
 export type SoftJob = {
@@ -43,6 +46,8 @@ export type SoftJob = {
   readonly skin?: Collider | null
   /** Lo que pesa para su tamaño, respecto a las demás. */
   readonly density?: number
+  /** Las fuerzas de la escena que nota (core/force.ts). */
+  readonly forces?: Placeds
 }
 export type SoftResult = { readonly frames: Float64Array[]; readonly still: boolean; readonly cells: number; /** Cuánto se ha llegado a aplastar, en partes de su alto. */ readonly squash: number; /** Lo que se mete en algo al acabar, en metros. */ readonly deep: number }
 
@@ -52,6 +57,10 @@ const STEP = 1 / 60, SUBSTEPS = 20, SKIN = 5e-4
 /** Los cinco tetraedros de un cubo; en los cubos impares, el dibujo en espejo, para que casen con sus vecinos. Un vértice es x + 2y + 4z. */
 const TETS = [[[0, 1, 2, 4], [3, 2, 1, 7], [5, 4, 7, 1], [6, 7, 4, 2], [1, 2, 4, 7]], [[1, 3, 0, 5], [2, 0, 3, 6], [4, 5, 6, 0], [7, 6, 5, 3], [0, 3, 5, 6]]]
 
+const AIR = new Float64Array(3)
+/** Con el aire a 1 m/s, a cuánto acelera por cada m/s algo de ese tamaño y esos kilos: lo que asoma, de media entre sus tres lados. */
+const caughtBy = ([a, b, c]: readonly number[], kilos: number): number => (0.5 * AIR_WEIGHT * 0.9 * 0.8 * (a * b + b * c + c * a)) / 3 / Math.max(1e-9, kilos)
+
 /** Una cosa blanda que cae sola. */
 export const squash = (job: SoftJob): SoftResult => squashAll([job])[0]
 
@@ -60,7 +69,7 @@ export function squashAll(jobs: readonly SoftJob[]): SoftResult[] {
   const all = jobs.map((j) => (j.soft.give ? blob(j) : rock(j))), dt = STEP / SUBSTEPS, steps = Math.ceil(Math.max(...jobs.map((j) => j.seconds)) / STEP)
   const pairs = all.flatMap((a) => all.filter((b) => b !== a).map((b) => ({ a, b, rubs: [] as Rub[], rough: Math.sqrt(a.job.soft.friction * b.job.soft.friction) })))
   for (let step = 0; step < steps && !all.every((b) => b.still); step++) {
-    for (const b of all) b.look()
+    for (const b of all) (b.feel(step * STEP), b.look())
     for (let sub = 0; sub < SUBSTEPS; sub++) {
       for (const b of all) b.move()
       if (pairs.length && sub % LOOK === 0) {
@@ -83,7 +92,7 @@ type Rub = { readonly k: number; readonly site: Site; readonly n: Vec3 }
 /** Lo que cae, para las demás. Un punto suyo se pide por su número `k`, y un sitio cualquiera de su superficie, por `Site`. */
 type Blob = {
   readonly still: boolean; readonly job: SoftJob; readonly h: number; readonly box: Float64Array; readonly probes: number
-  look(): void; move(): void; hold(): void; land(): void; close(step: number): void; result(): SoftResult; bound(): void; measure(all: readonly Blob[]): void
+  feel(t: number): void; look(): void; move(): void; hold(): void; land(): void; close(step: number): void; result(): SoftResult; bound(): void; measure(all: readonly Blob[]): void
   /** Dónde está (en P) y dónde estaba al empezar esta parte del paso (en Q). */
   spotAt(k: number | Site, P: Float64Array, Q: Float64Array): void
   /** Lo poco que pesa ahí si se empuja hacia ese lado. */
@@ -205,7 +214,9 @@ function blob(job: SoftJob): Blob {
     const a = T[t * 4] * 3, b = T[t * 4 + 1] * 3, c = T[t * 4 + 2] * 3, d = T[t * 4 + 3] * 3, o = t * 9
     for (let k = 0; k < 3; k++) { const p = x[b + k] - x[a + k], q = x[c + k] - x[a + k], r = x[d + k] - x[a + k]; for (let j = 0; j < 3; j++) F[j * 3 + k] = p * B[o + j * 3] + q * B[o + j * 3 + 1] + r * B[o + j * 3 + 2] }
   }
-  const last = x.slice()
+  const last = x.slice(), field = job.forces ? new Field(job.forces) : null, tug = field ? new Float64Array(N * 4) : null
+  /** Lo que la frena el aire por cada metro por segundo: media cara de su caja contra lo que pesa. */
+  const caught = field ? caughtBy([0, 1, 2].map((c) => hi[c] - lo[c]), w.reduce((s, q) => s + (q > 0 ? 1 / q : 0), 0) * soft.kg) : 0
   let quiet = 0, still = false, most = 0, done = 0
   const each = 1 / job.fps
   /** Lo que un punto se mete en algo que lo empuja hacia (nx, ny, nz), fuera; y mientras aprieta, roza. */
@@ -252,8 +263,21 @@ function blob(job: SoftJob): Blob {
       if (collider) probes.forEach((i, k) => { spot(i, x); const o = corners[home[i] * 8] * 3; hits[k] = contactsOf(collider, P[0], P[1], P[2], SKIN + hypot(v[o], v[o + 1], v[o + 2]) * STEP * 1.6 + 0.25 * h, near, k * 6 * CONTACTS) })
     },
     /** Avanza una parte del paso, sin mirar aún nada. */
+    /** Lo que hacen las fuerzas de la escena en cada esquina, en este paso: el aire empuja por igual a toda ella, según lo que asoma y lo que pesa. */
+    feel(t): void {
+      if (!field || !tug) return
+      field.at(t)
+      tug.fill(0)
+      for (let i = 0; i < N; i++) {
+        const a = i * 4, X = x[i * 3], Y = x[i * 3 + 1], Z = x[i * 3 + 2]
+        if (field.pulls) field.pull(X, Y, Z, tug, a)
+        if (field.thicks) tug[a + 3] = field.thick(X, Y, Z)
+        if (field.airy) { AIR.fill(0); field.air(X, Y, Z, AIR); for (let e = 0; e < 3; e++) AIR[e] -= v[i * 3 + e]; const k = (caught * hypot(AIR[0], AIR[1], AIR[2])) / (1 + caught * hypot(AIR[0], AIR[1], AIR[2]) * STEP); for (let e = 0; e < 3; e++) tug[a + e] += AIR[e] * k }
+      }
+    },
     move(): void {
       const slow = Math.exp(-0.1 * dt)
+      if (tug) for (let i = 0; i < N; i++) { const k = tug[i * 4 + 3] ? Math.exp(-tug[i * 4 + 3] * dt) : 1; for (let e = 0; e < 3; e++) v[i * 3 + e] = (v[i * 3 + e] + tug[i * 4 + e] * dt) * k }
       for (let i = 0; i < N * 3; i++) { if (i % 3 === 2) v[i] -= gravity * dt; v[i] *= slow; prev[i] = x[i]; x[i] += v[i] * dt }
     },
     /** Vuelve hacia su forma. */
@@ -410,7 +434,7 @@ function rock(job: SoftJob): Blob {
   const turned = (x: number, y: number, z: number): [number, number, number] => { const a = M[0] * x + M[1] * y + M[2] * z, b = M[3] * x + M[4] * y + M[5] * z, d = M[6] * x + M[7] * y + M[8] * z, p = J[0] * a + J[1] * b + J[2] * d, r = J[3] * a + J[4] * b + J[5] * d, s = J[6] * a + J[7] * b + J[8] * d; return [M[0] * p + M[3] * r + M[6] * s, M[1] * p + M[4] * r + M[7] * s, M[2] * p + M[5] * r + M[8] * s] }
   const hits = new Uint8Array(ids.length), near = new Float64Array(ids.length * 6 * CONTACTS), frames: Float64Array[] = [verts.slice()], posed = (): Float64Array => { const out = new Float64Array(own * 3); for (let i = 0; i < own; i++) { const x = verts[i * 3] - c0[0], y = verts[i * 3 + 1] - c0[1], z = verts[i * 3 + 2] - c0[2]; for (let k = 0; k < 3; k++) out[i * 3 + k] = c[k] + M[k] * x + M[3 + k] * y + M[6 + k] * z } return out }
   let quiet = 0, still = false, done = 0
-  const last = new Float64Array(7), force = new Float64Array(3)
+  const last = new Float64Array(7), force = new Float64Array(3), field = job.forces ? new Field(job.forces) : null, tug = new Float64Array(4), caught = field ? caughtBy([0, 1, 2].map((k) => hi[k] - lo[k]), m * soft.kg) : 0
   last.set(c); last.set(q, 3)
   const self: Blob = {
     get still(): boolean { return still },
@@ -430,8 +454,17 @@ function rock(job: SoftJob): Blob {
       matrix(q, M)
     },
     look(): void { if (collider) for (let k = 0; k < ids.length; k++) { self.spotAt(k, P, Q); hits[k] = contactsOf(collider, P[0], P[1], P[2], SKIN + (hypot(v[0], v[1], v[2]) + hypot(w[0], w[1], w[2]) * size) * STEP * 1.6 + 0.25 * h, near, k * 6 * CONTACTS) } },
+    feel(t): void {
+      if (!field) return
+      field.at(t)
+      tug.fill(0)
+      if (field.pulls) field.pull(c[0], c[1], c[2], tug)
+      if (field.thicks) tug[3] = field.thick(c[0], c[1], c[2])
+      if (field.airy) { AIR.fill(0); field.air(c[0], c[1], c[2], AIR); for (let e = 0; e < 3; e++) AIR[e] -= v[e]; const k = (caught * hypot(AIR[0], AIR[1], AIR[2])) / (1 + caught * hypot(AIR[0], AIR[1], AIR[2]) * STEP); for (let e = 0; e < 3; e++) tug[e] += AIR[e] * k }
+    },
     move(): void {
       const slow = Math.exp(-0.1 * dt)
+      if (field) { const k = tug[3] ? Math.exp(-tug[3] * dt) : 1; for (let e = 0; e < 3; e++) (v[e] = (v[e] + tug[e] * dt) * k), (w[e] *= k) }
       v[2] -= gravity * dt
       for (let e = 0; e < 3; e++) { v[e] *= slow; w[e] *= slow; was[e] = c[e]; c[e] += v[e] * dt }
       old.set(q)

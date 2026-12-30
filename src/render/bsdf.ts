@@ -6,6 +6,8 @@
 import { SURF } from "../tex/types.ts"
 import { filmReflectance } from "./thinfilm.ts"
 import { BSDF_FLAG } from "./types.ts"
+import { fresnel } from "./fresnel.ts"
+import { strandAim, strandEval, strandLook } from "./strand.ts"
 
 const PI = Math.PI
 const N = 32
@@ -15,11 +17,6 @@ const TA = new Float32Array(N * N), TB = new Float32Array(N * N)
 // de Schlick, va de lo que devuelve de frente a 1, pero por otro camino según su índice. TD es la B de ese camino, una tabla por índice
 const IORS = [1.02, 1.1, 1.2, 1.33, 1.5, 1.7, 2, 2.5, 3.5], TD = new Float32Array(N * N * IORS.length)
 
-/** Lo que refleja un dieléctrico al llegar la luz desde el aire con ese coseno. */
-export function fresnel(c: number, ior: number): number {
-  const ct = Math.sqrt(1 - (1 - c * c) / (ior * ior)), rs = (c - ior * ct) / (c + ior * ct), rp = (ior * c - ct) / (ior * c + ct)
-  return (rs * rs + rp * rp) / 2
-}
 
 const lambda = (mu: number, a2: number): number => {
   const m2 = mu * mu
@@ -261,6 +258,10 @@ const M = new Float64Array(48)
 const F0R = 0, KR = 3, ER = 6, DR = 9, DT = 12, SS = 15, SH = 18, RHO = 21
 const PSPEC = 24, PCOAT = 25, PDIF = 26, PTRA = 27, ALPHA = 28, GLASS = 29, AX = 30, AY = 31, ACOAT = 32, KB = 33, KC = 34, F90 = 35, KD = 39, IOR = 40, DROUGH = 36, SHR = 37, TOTAL = 38
 const COAT_IOR = 1.5
+/** Si es una hebra de pelo (strand.ts): su `grain` pasa de 4, y lleva detrás por dónde de su ancho entra el rayo. */
+const STRAND = 4, isStrand = (s: Float64Array): boolean => s[SURF.GRAIN] >= STRAND && s[SURF.ANISOTROPY] > 0 && s[SURF.EXT] > 0
+export const strandOff = (off: number): number => STRAND + (Math.min(0.9999, Math.max(-0.9999, off)) + 1) / 4
+const look = (s: Float64Array, x: number, y: number, z: number): void => strandLook(x, y, z, s[SURF.ROUGHNESS], s[SURF.ANISOTROPY], (s[SURF.GRAIN] - STRAND) * 4 - 1, Math.max(1.0001, s[SURF.IOR]), s[0], s[1], s[2])
 /** Lo que devuelve la lámina fina, por canal. */
 const FI = new Float64Array(3)
 
@@ -446,6 +447,7 @@ export function bsdfEval(surf: Float64Array, wox: number, woy: number, woz: numb
     out[0] = out[1] = out[2] = out[3] = 0
     return
   }
+  if (isStrand(surf)) { look(surf, wox, woy, woz); strandEval(wix, wiy, wiz, out); return }
   prepare(surf, woz)
   evalOpaque(wox, woy, woz, wix, wiy, wiz, out)
   const w = 1 - M[GLASS]
@@ -493,6 +495,16 @@ export function bsdfSample(surf: Float64Array, wox: number, woy: number, woz: nu
   const inside = woz < 0
   const az = inside ? -woz : woz
   if (!(az > 1e-6)) return false
+  if (isStrand(surf)) {
+    look(surf, wox, woy, az)
+    if (!strandAim(u1, u2, u3, out)) return false
+    strandEval(out[0], out[1], out[2], EV)
+    if (!(EV[3] > 1e-9)) return false
+    for (let c = 0; c < 3; c++) out[3 + c] = EV[c] / EV[3]
+    out[6] = EV[3]
+    out[7] = out[2] < 0 ? BSDF_FLAG.TRANSMIT : BSDF_FLAG.GLOSSY
+    return true
+  }
   prepare(surf, az)
   const glass = M[GLASS]
   if (u3 < glass) {
@@ -625,6 +637,7 @@ export function bsdfSample(surf: Float64Array, wox: number, woy: number, woz: nu
 
 /** Albedo con el que se demodula el filtro de ruido: lo que la superficie devuelve en total, por canal. */
 export function bsdfAlbedo(surf: Float64Array, cosO: number, out: Float64Array): void {
+  if (isStrand(surf)) { for (let c = 0; c < 3; c++) out[c] = surf[c] + 0.03; return }
   prepare(surf, cosO < 0 ? -cosO : cosO)
   const g = M[GLASS]
   const coat = M[PCOAT] * M[TOTAL], k = M[SH] + M[SH + 1] + M[SH + 2] > 0 ? sheenAlbedo(cosO < 0 ? -cosO : cosO, M[SHR]) : 0

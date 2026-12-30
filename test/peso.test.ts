@@ -105,6 +105,22 @@ test("anda como una persona: pisa con la pierna estirada, cede al cargar, y dobl
   assert.ok((b - a + 100) % 100 > 1 && (b - a + 100) % 100 < 20, `el hombro a ${a} y el codo a ${b}`)
 })
 
+test("corre como una persona, a cualquier paso: pisa con la pierna casi estirada, la dobla al cargar, y cuanto más deprisa, más sube el talón, más se abre y más larga es la zancada", () => {
+  // Fukuchi (2017), 28 corredores: hasta dónde se dobla la rodilla y lo que mide la zancada. A 7 m/s, de velocistas
+  for (const [speed, knee, stride] of [[2.5, 93.5, 1.86], [3.5, 108.7, 2.46], [4.5, 119, 2.96], [7, 130, 4.3]] as const) {
+    const k = doll(), say = `a ${speed} m/s`
+    run(k, { op: "anim.gait", target: "ana", kind: "run", speed, name: "corre" }, { op: "anim.play", target: "ana", clip: "corre" })
+    const T = (k.doc.state.objects.get("ana") as any).rig.clips.corre.duration, deg = (d: Vec3): number => (Math.atan2(-d[1], -d[2]) * 180) / Math.PI, J = Array.from({ length: 100 }, (_, i) => joints(k, 5 * T + (T * i) / 100)), way = (j: (typeof J)[0], b: string): Vec3 => v3.norm(v3.sub(j.get(b)!.tail, j.get(b)!.head))
+    const bend = J.map((j) => deg(way(j, "muslo.l")) - deg(way(j, "pierna.l"))), open = J.map((j) => deg(way(j, "muslo.l"))), low = J.map((j) => Math.min(j.get("pie.l")!.head[2], j.get("pie.l")!.tail[2])), hips = J.map((j) => j.get("cadera")!.head[2])
+    near(Math.max(...bend), knee, 8, `${say}, la rodilla al pasar`), near(T * speed, stride, 0.3, `${say}, la zancada`)
+    assert.ok(Math.min(...bend) > 3 && Math.min(...bend) < 26, `${say}, casi estirada: ${Math.min(...bend)}`)
+    assert.ok(Math.max(...open) < 75 && Math.min(...open) < -15, `${say}, el muslo de ${Math.min(...open)} a ${Math.max(...open)}`)
+    assert.ok(Math.min(...low) > 0.01, `${say}, el pie no se mete en el suelo`)
+    const up = Math.max(...hips) - Math.min(...hips)
+    assert.ok(up > 0.035 && up < 0.11, `${say}, sube y baja ${up}`)
+  }
+})
+
 test("anim.inertia { life }: quien se queda quieto respira, cambia el peso de pierna y mira, con los pies clavados; a 0, una estatua", () => {
   const k = doll()
   run(k, { op: "anim.walk", target: "ana", to: [0, -1.5, 0] })

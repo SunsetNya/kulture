@@ -56,9 +56,8 @@ const text = batched(() => {
   $("play").disabled = project || history.length < 2
   $("play").setAttribute("aria-label", say(playing ? "Parar la repetición" : "Ver todo el proceso desde el principio"))
   const live = $("to-live")
-  live.disabled = mode === "live"
-  live.classList.toggle("is-off", !session.online)
-  live.querySelector("span").textContent = say(!session.online ? "Sin conexión" : mode === "live" ? "En directo" : "Volver al directo")
+  // En directo ya lo dice arriba, junto al nombre
+  live.hidden = mode === "live"
   draw()
 })
 let doc = 0

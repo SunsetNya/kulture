@@ -7,7 +7,7 @@ import { mkdtempSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Kulture } from "../src/engine.ts"
-import { type State, evaluatedMesh, restMesh, restTriangles, shownTriangles, worldBox, worldMatrix, isPosed } from "../src/core/doc.ts"
+import { flexed, type State, evaluatedMesh, restMesh, restTriangles, shownTriangles, worldBox, worldMatrix, isPosed } from "../src/core/doc.ts"
 import { viewRecord } from "../src/core/ops.ts"
 import { type Bone, type Skin, evalPose, aim, reach, rotateWorld, qeuler, sampleClip, skinMatrices, skinTriangles } from "../src/rig/rig.ts"
 import { slopesOf } from "../src/rig/slopes.ts"
@@ -482,8 +482,8 @@ test("un personaje posado: las normales son las de su malla ya doblada, también
   const k = fresh()
   muneco(k)
   ok(k.do({ ops: [{ op: "rig.create", template: "biped", fit: "cuerpo", bind: ["cuerpo"] }, { op: "rig.pose", target: "esqueleto", bones: { "brazo.l": { aim: [0.2, -0.3, 1] }, "antebrazo.l": { twist: 70 }, "pierna.r": { aim: [-0.3, -1, 0] } } }] }))
-  const o = k.doc.state.objects.get("cuerpo")!, tri = shownTriangles(o), real = normalsLike(evaluatedMesh(o), o.smooth, tri), got = apart(tri.N, real), rest = apart(skinTriangles(restTriangles(o).P, restTriangles(o).N, tri.vert, o.skin!).normals, real)
-  assert.ok(got.mean < rest.mean / 3 && got.mean < 1.5, `se apartan ${got.mean}° de media (sin mirar los pesos, ${rest.mean}°)`)
+  const o = k.doc.state.objects.get("cuerpo")!, tri = shownTriangles(o), real = normalsLike(evaluatedMesh(o), o.smooth, tri), got = apart(tri.N, real), rest = apart(skinTriangles(restTriangles(o).P, restTriangles(o).N, tri.vert, flexed(o)!).normals, real)
+  assert.ok(got.mean < rest.mean / 2 && got.mean < 0.5, `se apartan ${got.mean}° de media (sin mirar los pesos, ${rest.mean}°)`)
 })
 
 test("consultas: rig con huesos y poses; skin con influencias y doblado; look con huesos y fotogramas", () => {
@@ -528,8 +528,9 @@ test("visor: malla en reposo con huesos y pesos por esquina, y matrices por foto
   const skin = k.skinBuffer(o.id, o.meshRev)!
   const hl = skin.readUInt32LE(0)
   const header = JSON.parse(skin.subarray(4, 4 + hl).toString())
-  // De cada esquina distinta: dónde está, hacia dónde mira, cuatro pesos y cuatro huesos
-  assert.equal(skin.length, 4 + hl + header.corners * (12 + 8 + 8 + 4))
+  // De cada esquina distinta: dónde está, hacia dónde mira, cuatro pesos y cuatro huesos. Y detrás, los pasos entre huesos: su centro, sus huesos y sus partes
+  assert.ok(header.steps > 20 && header.bones === rig.rig!.bones.length)
+  assert.equal(skin.length, 4 + hl + header.corners * (12 + 8 + 8 + 8) + header.steps * (12 + 8 + 4))
   assert.ok(header.corners < 1.3 * o.mesh!.nv && !header.shown, "una vez cada una")
   assert.equal(header.bind.length, 16)
   const clip = k.clipBuffer(rig.id, rig.meshRev, "a", 30)!
@@ -544,7 +545,7 @@ test("GLB: esqueleto, pesos y animaciones; la cuenta de glTF deforma igual que K
   muneco(k)
   ok(k.do({ ops: [
     { op: "object.transform", target: "cuerpo", move: [0.5, 0.2, 0] },
-    { op: "rig.create", template: "biped", fit: "cuerpo", bind: ["cuerpo"] },
+    { op: "rig.create", template: "biped", fit: "cuerpo" }, { op: "rig.bind", target: "cuerpo", rig: "esqueleto", volume: false },
     { op: "object.transform", target: "esqueleto", rotate: [0, 0, 30] },
     { op: "anim.create", target: "esqueleto", name: "andar", duration: 1 },
     { op: "rig.pose", target: "esqueleto", bones: { "muslo.l": { rotate: [-30, 0, 0] }, "brazo.l": { aim: [0, 0, -1] }, cadera: { move: [0, 0, -0.05] } } },

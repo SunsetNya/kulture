@@ -2,6 +2,7 @@
 // sus triángulos al mundo, construye el BVH, prepara las texturas de cada objeto y resuelve cámara, luces y suelo.
 // El resultado (PackedScene) son solo datos: se puede clonar o compartir con los hilos de trabajo.
 
+import { offOf } from "./lens.ts"
 import { type Mat4, type Vec3, m4, v3, emptyBox, boxGrow, boxValid, boxCenter, type Box, aimEuler, rv, r3, boxSize } from "../math/vec.ts"
 import type { TriBuffers } from "../mesh/mesh.ts"
 import type { PolyMesh } from "../mesh/mesh.ts"
@@ -79,16 +80,18 @@ export type PackOptions = {
   caustics?: boolean
   /** Dónde está cada cosa ahora mismo, si no es donde dice el documento: lo que se cimbrea con el viento de un dibujo. */
   lean?: (o: Obj, world: Mat4) => Mat4
-  /** La esfera entera alrededor de la cámara, desenrollada. */
-  round?: boolean
+  /** Lo que hay alrededor de la cámara, desenrollado: los grados que abarca de lado a lado, 360 o 180. */
+  round?: number
+  /** Dos ojos en la misma imagen: a cuántos metros están uno de otro (sin decir, lo justo para esa distancia), a qué distancia coinciden (0: miran en paralelo; sin decir, donde se mira) y si van uno encima del otro. */
+  stereo?: { apart?: number; meet?: number; over: boolean }
 }
 
 /** La imagen de un entorno (el cielo calculado o la foto) y su sol, si tiene. Nada si el entorno es una fórmula. */
-export function environmentImage(e: Environment, load?: (file: string) => EnvMap): { map: EnvMap | null; sun: SunInfo | null } {
+export function environmentImage(e: Environment, load?: (file: string) => EnvMap): { map: EnvMap | null; sun: SunInfo | null; moon?: SunInfo } {
   if (e.preset === "sky" && e.sun) {
     // El giro del entorno mueve también su sol
-    const { map, sun } = skyLater().makeSky(e.sun)
-    return { map, sun: e.rotation ? { ...sun, dir: skyLater().sunDirection(e.sun.azimuth + e.rotation, e.sun.elevation) } : sun }
+    const { map, sun, moon } = skyLater().makeSky(e.sun), m = e.sun.night?.moon
+    return { map, sun: e.rotation ? { ...sun, dir: skyLater().sunDirection(e.sun.azimuth + e.rotation, e.sun.elevation) } : sun, ...(moon ? { moon: e.rotation ? { ...moon, dir: skyLater().sunDirection(m!.azimuth + e.rotation, m!.elevation) } : moon } : {}) }
   }
   if (e.preset === "image" && e.image && load) return { map: load(e.image), sun: null }
   return { map: null, sun: null }
@@ -461,7 +464,7 @@ export function packScene(state: State, opts: PackOptions): { scene: PackedScene
 
   if (solids.length) for (const [i, thin] of thinness(solids)) objects[i].thin = thin
 
-  const { map: envMap, sun: sky } = environmentImage(state.scene.environment, opts.image)
+  const { map: envMap, sun: sky, moon } = environmentImage(state.scene.environment, opts.image)
   // Lo que brilla sin ser una luz. Las copias van numeradas como las cuenta layOut
   let copied = 0, seats: Glow["seats"] | null = null
   const copyOf = bodies.map((b) => (b.form.once ? copied++ : -1)), shining = glowOf(objects, (i) => ({ tri: bodies[i].form0, world: bodies[i].world, away: bodies[i].away }), () => { const [r, g, b] = envOnGround(makeEnv(state.scene.environment, envMap, false)); return (0.2126 * r + 0.7152 * g + 0.0722 * b) / Math.PI })
@@ -491,7 +494,12 @@ export function packScene(state: State, opts: PackOptions): { scene: PackedScene
   // Entorno de imagen: el cielo físico (que trae su sol, si no hay ya uno puesto a mano) o una foto HDR
   let sun: PackedScene["sun"] = null
   const E = state.scene.environment.strength
-  if (sky && E > 0 && sky.irradiance[0] > 0 && !lights.some((l) => l.def.type === "sun")) {
+  // La luna alumbra como un sol muy flojo. Va antes: con un sol puesto a mano, no hay ninguno de los dos
+  if (moon && E > 0 && !lights.some((l) => l.def.type === "sun")) {
+    const top = Math.max(...moon.irradiance), def: LightDef = { ...DEFAULT_LIGHT, type: "sun", power: top * E, angle: moon.angle }
+    if (top > 0) lights.push({ id: "(luna)", def, matrix: [...m4.rotationEuler(aimEuler(moon.dir, [0, 0, 0]))] as Mat4, ...masked(def), rgb: [moon.irradiance[0] / top, moon.irradiance[1] / top, moon.irradiance[2] / top] })
+  }
+  if (sky && E > 0 && sky.irradiance[0] > 0 && !lights.some((l) => l.def.type === "sun" && l.id !== "(luna)")) {
     const [x, y, z] = sky.dir, top = Math.max(...sky.irradiance), cos = Math.cos((sky.angle * Math.PI) / 360)
     const m = [...m4.rotationEuler(aimEuler([x, y, z], [0, 0, 0]))] as Mat4
     const { pattern } = state.scene.environment.sun ?? {}, def: LightDef = { ...DEFAULT_LIGHT, type: "sun", power: top * E, angle: sky.angle, ...(pattern ? { pattern } : {}) }
@@ -512,7 +520,7 @@ export function packScene(state: State, opts: PackOptions): { scene: PackedScene
   }
 
   // Cámara: la pedida, la activa o un encuadre automático
-  const aspect = opts.width / opts.height
+  const aspect = (opts.width / opts.height) * (opts.stereo ? (opts.stereo.over ? 2 : 0.5) : 1)
   const subject: Box = boxValid(focusBox) ? focusBox : boxValid(box) ? box : { min: [-0.5, -0.5, 0], max: [0.5, 0.5, 1] }
   const camId = opts.eye ? null : opts.camera === undefined || opts.camera === null ? (opts.view === undefined ? state.scene.camera : null) : idOf(state.objects, String(opts.camera))
   let camera: PackedCamera
@@ -601,10 +609,25 @@ export function packScene(state: State, opts: PackOptions): { scene: PackedScene
   const [cutX, cutY, cutR, cutB] = opts.crop ?? [0, 0, opts.width, opts.height], W = cutR - cutX, H = cutB - cutY
   if (opts.round) {
     camera.round = true
-    camera.tanX = camera.tanY = 1
+    camera.tanX = opts.round / 360
+    camera.tanY = 1
     camera.ortho = false
-    camera.lensR = 0
     delete camera.bend
+    delete camera.fish
+    delete camera.shift
+  }
+  if (camera.round || camera.fish) {
+    camera.lensR = 0
+    // Con el obturador abierto se mueve, pero abarca siempre lo mismo
+    if (motion?.camera) for (let i = 0; i < motion.camera.length; i += CAMERA_STRIDE) (motion.camera[i + 3] = camera.tanX), (motion.camera[i + 7] = camera.tanY)
+  }
+  if (opts.stereo) {
+    const { apart, meet, over } = opts.stereo, around = !!camera.round || !!camera.fish
+    if (camera.ortho) throw new KultureError("bad_params", "Una cámara sin perspectiva no tiene dos ojos: los dos verían lo mismo.", { path: "stereo", hint: "Quítale `ortho` (camera.update { ortho: null }) o mira por otra cámara." })
+    // Donde se mira: ahí las dos imágenes coinciden, y lo que está más cerca sale de la pantalla
+    const aim = optics?.aim ?? (boxValid(subject) ? boxCenter(subject) : null), far = meet || (aim ? Math.max(1e-3, v3.dot(v3.sub(aim, camera.eye), camera.forward)) : 3), eyes = apart ?? (around ? 0.064 : Math.min(0.064, far / 30))
+    camera.stereo = { half: eyes / 2, converge: around || meet === 0 ? 0 : 1 / far, over }
+    cameraInfo = { ...cameraInfo, stereo: { apart: r3(eyes * 1000) / 1000, ...(camera.stereo.converge ? { meet: r3(far) } : {}), layout: over ? "over" : "side" } }
   }
   if (opts.crop) {
     const w = W / opts.width, h = H / opts.height
@@ -617,7 +640,7 @@ export function packScene(state: State, opts: PackOptions): { scene: PackedScene
     }
   }
   const spot = opts.crop && ([opts.width, cutY * opts.width + cutX] as const)
-  const offX = camera.crop?.x ?? 0, offY = camera.crop?.y ?? 0
+  const [offX, offY] = offOf(camera)
   // La llama más viva que se ve en la foto: la exposición automática no la quema
   let glare = 0
   for (const f of air.flames) if (f.level > glare && f.points.some((p) => {

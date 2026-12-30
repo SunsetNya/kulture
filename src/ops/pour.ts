@@ -10,7 +10,7 @@ import { buildCollider } from "../cloth/collider.ts"
 import type { Loose, Tap } from "../fluid/solver.ts"
 import { skinsOf } from "../fluid/skins.ts"
 import { levelFor, liquidOf, poolAt } from "../mesh/vessel.ts"
-import { LIQUID, LIQUIDS, THICK, hollowOf, inside, levelled, liquidMaterial, meshFrom } from "./fluid.ts"
+import { LIQUID, LIQUIDS, THICK, deepIn, foamParam, foamed, hollowOf, inside, levelled, liquidMaterial, meshFrom } from "./fluid.ts"
 import { type Sloshed, pours, sloshed } from "./slosh.ts"
 import { lazily } from "../core/lazy.ts"
 
@@ -35,6 +35,7 @@ defineOp({
     stream: S.num("Grosor del chorro en metros.", { optional: true, min: 1e-4 }),
     settle: S.num("Segundos que se deja después para que se aquiete.", { default: 2, min: 0.2, max: 20 }),
     detail: S.num("Celdas que caben a lo ancho del recipiente: 8 para probar, 12 normal, 20 fino (tarda unas seis veces más).", { default: 12, min: 6, max: 48 }),
+    foam: foamParam,
     material: S.mat("Otro material.", { optional: true }), name: S.str("Nombre. Si ya hay uno que se llama así en el mismo sitio, lo cambia.", { optional: true }),
   },
   examples: [{ into: "vaso", like: "water", level: 0.6 }, { into: "copa", from: "botella", like: "wine", level: 0.4, start: 1 }, { from: [0, 0, 0.5], volume: 0.2, like: "honey" }],
@@ -64,7 +65,7 @@ defineOp({
     const cells = [0, 1, 2].reduce((n, c) => (n * (box.max[c] - box.min[c])) / h, 1)
     if (cells > 6e6) throw new KultureError("too_heavy", `Son ${Math.round(cells / 1e6)} millones de celdas.`, { path: "detail", hint: "Baja `detail`, o echa el líquido desde más cerca." })
     const walls = buildCollider(wallsIn(tx, box).map((o) => ({ mesh: evaluatedMesh(o), world: worldMatrix(tx.state, o) }))), tap: Tap = { at, dir: v3.norm([push[0], push[1], -speed]), radius, speed: Math.hypot(push[0], push[1], speed), from: 0, to: lasts }, falls = Math.sqrt((2 * drop) / 9.81)
-    const seconds = lasts + falls + p.settle, r = solver().flow({ lo: box.min, hi: box.max, h, walls, gravity: [0, 0, -9.81], thick: THICK[p.like] ?? 1e-6, grip: hollow ? 0 : 5, taps: from ? [] : [tap], drops, calm: { from: lasts + 0.6 * falls, rate: 2.2 / p.settle }, seconds, fps: FPS })
+    const seconds = lasts + falls + p.settle, r = solver().flow({ lo: box.min, hi: box.max, h, walls, gravity: [0, 0, -9.81], thick: THICK[p.like] ?? 1e-6, grip: hollow ? 0 : 5, taps: from ? [] : [tap], drops, calm: { from: lasts + 0.6 * falls, rate: 2.2 / p.settle }, seconds, fps: FPS, ...(p.foam ? { swift: true } : {}) })
     // Donde queda: lo que ha entrado, a su nivel justo. La superficie va hacia él mientras se aquieta, y al final es lisa del todo
     const V1 = (h * h * h) / solver().PER_CELL, last = r.frames[r.frames.length - 1], kept = hollow ? inside(last, hollow, mid) * V1 : 0, flat = hollow && kept > 0.02 * wanted ? levelFor(hollow.shell, hollow.tri, hollow.low, hollow.top, Math.min(kept, 0.99 * most!)) : null, pool = flat === null ? null : poolAt(hollow!.shell, hollow!.tri, flat)
     // La piel, también de lo que aún viene por el aire
@@ -77,11 +78,12 @@ defineOp({
     const inv = root ? m4.invert(worldMatrix(tx.state, root)) : m4.identity(), local = meshes.map((m) => (root ? m.withPositions(Array.from({ length: m.nv }, (_, v) => m4.point(inv, m.vert(v))).flat()) : m)), film = flowOf(local, { start: first, fps: FPS, region: "surface" })
     const material = p.material ?? liquidMaterial(tx, p.like), o: Obj = tx.add({ name, mesh: local[local.length - 1], parent: root?.id ?? null, materials: [tx.material(material).id], smooth: 180, tags: [LIQUID] })
     tx.update(o.id, { flow: film })
+    const froth = foamed(tx, tx.obj(o.id), p.like, { frames: r.frames, speeds: r.speeds ?? [], h, walls, box, deep: deepIn(r.frames, hollow ? hollow.low : null, h), down: () => [0, 0, -9.81], into: inv, start: first, fps: FPS, amount: p.foam, ...(flat !== null ? { rest: { z: flat, part: (f: number) => smooth((f / FPS - calm0) / (0.7 * p.settle)) } } : {}) })
     // Por dónde pasa el chorro a la altura del borde: lo que hay que saber para poner el vaso
     const lands = from && hollow ? landing(drops, hollow.top).map(r3) : null
     if (hollow && kept < 0.93 * wanted) tx.warnings.push(`De ${r3(wanted * 1000)} litros, ${r3((wanted - kept) * 1000)} han caído fuera de "${root!.id}"${lands ? `: el chorro cae por [${lands}] (x, y) a la altura del borde; pon ahí "${root!.id}"` : push[0] || push[1] ? ": acerca la botella" : ": baja el chorro o hazlo más fino (`stream`)"}.`)
     tx.focus(o.id)
-    return { id: o.id, ...(root ? { into: root.id } : {}), ...(from ? { from: from.root } : {}), litres: r3(wanted * 1000), start: r3(first), ...(lands ? { lands } : {}), end: r3(flowEnd(film)), stream: r3(lasts), ...(flat !== null ? { surface: r3(flat), level: Math.round(((flat - hollow!.low) / (hollow!.top - hollow!.low)) * 100) / 100 } : {}), spilt: r3(Math.max(0, wanted - (hollow ? kept : wanted)) * 1000), particles: r.stats.particles, frames: film.frames.length }
+    return { id: o.id, ...(root ? { into: root.id } : {}), ...(from ? { from: from.root } : {}), litres: r3(wanted * 1000), start: r3(first), ...(lands ? { lands } : {}), end: r3(flowEnd(film)), stream: r3(lasts), ...froth, ...(flat !== null ? { surface: r3(flat), level: Math.round(((flat - hollow!.low) / (hollow!.top - hollow!.low)) * 100) / 100 } : {}), spilt: r3(Math.max(0, wanted - (hollow ? kept : wanted)) * 1000), particles: r.stats.particles, frames: film.frames.length }
   },
 })
 

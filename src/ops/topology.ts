@@ -1,14 +1,15 @@
 // Cambiar las caras de una malla: quitar las que sobran, rehacerla entera, unir contornos y añadir anillos.
 
+import { transfer } from "./transfer.ts"
 import { type Vec3, boxSize, m4, r3, rv, sig, v3 } from "../math/vec.ts"
 import { defineOp, type Tx } from "../core/ops.ts"
 import { S } from "../core/schema.ts"
-import { type Obj, descendants, evaluatedMesh, hasPattern, worldMatrix } from "../core/doc.ts"
+import { type Obj, descendants, evaluatedMesh, hasPattern, worldMatrix, neutralMesh } from "../core/doc.ts"
 import { KultureError } from "../core/errors.ts"
 import { selecting } from "../core/live.ts"
 import { memo } from "../core/memo.ts"
 import { twins } from "../core/share.ts"
-import { PolyMesh, mergeMeshes, reals } from "../mesh/mesh.ts"
+import { PolyMesh, cutUp, mergeMeshes, reals } from "../mesh/mesh.ts"
 import type { FaceMask } from "../mesh/edit.ts"
 import { type FaceSel, selectEdges, selectFaces } from "../mesh/select.ts"
 import type { Rim } from "../mesh/bridge.ts"
@@ -19,6 +20,9 @@ import { lazily } from "../core/lazy.ts"
 
 const bridgeLater = lazily(import.meta.url)<typeof import("../mesh/bridge.ts")>("../mesh/bridge.ts")
 const tangle = lazily(import.meta.url)<typeof import("../mesh/tangle.ts")>("../mesh/tangle.ts")
+import type { retopo as RetopoOf } from "../mesh/retopo.ts"
+const retopoLater = lazily(import.meta.url)<typeof import("../mesh/retopo.ts")>("../mesh/retopo.ts")
+const hullLater = lazily(import.meta.url)<typeof import("../mesh/hull.ts")>("../mesh/hull.ts")
 const remeshLater = lazily(import.meta.url)<typeof import("../mesh/remesh.ts")>("../mesh/remesh.ts")
 const unwrapLater = lazily(import.meta.url)<typeof import("../mesh/unwrap.ts")>("../mesh/unwrap.ts")
 const reduceLater = lazily(import.meta.url)<typeof import("../mesh/reduce.ts")>("../mesh/reduce.ts")
@@ -147,6 +151,33 @@ defineOp({
 })
 
 defineOp({
+  name: "mesh.hull",
+  label: "Hacer la cáscara para choques",
+  summary:
+    "La cáscara de una o varias piezas: la forma simple y convexa con la que un juego calcula los choques. Con `parts`, repartida en varias que casan, y entonces los huecos se respetan (una taza, una silla, un arco); parte por donde más se ahorra y no hace más de las que compensan. Sale aparte, en un grupo si son varias, y las originales no se tocan. Se exporta con lo demás, o sola con io { action: 'export', objects: [...] }.",
+  params: {
+    from: S.refs("Las piezas, o grupos."),
+    name: S.str("Nombre de la cáscara, o del grupo si son varias: entonces, nombre.1, nombre.2… Unreal las reconoce si se llama UCX_ y el nombre de la pieza.", { default: "choque" }),
+    parts: S.int("Cuántas como mucho. 1, una sola para todo.", { default: 1, min: 1, max: 64 }),
+    corners: S.int("Vértices de cada una, como mucho: Unity admite 255; Unreal va mejor con 32.", { default: 64, min: 4, max: 255 }),
+  },
+  examples: [{ from: ["roca"], name: "choque-roca" }, { from: ["taza"], name: "choque-taza", parts: 12 }],
+  run(tx, p) {
+    const list = meshesOf(tx, (p.from as string[]).flatMap((id) => [id, ...descendants(tx.state, id).filter((o) => o.kind === "mesh").map((o) => o.id)])).filter((o) => evaluatedMesh(o).nf)
+    if (!list.length) throw new KultureError("no_effect", "Ahí no hay ninguna malla.", { path: "from" })
+    const S = new Float64Array(list.reduce((n, o) => n + 9 * (evaluatedMesh(o).FV.length - 2 * evaluatedMesh(o).nf), 0))
+    let at = 0
+    for (const o of list) { const m = evaluatedMesh(o), w = worldMatrix(tx.state, o); for (const v of cutUp(m)) { const q = m4.point(w, m.vert(v)); S[at++] = q[0]; S[at++] = q[1]; S[at++] = q[2] } }
+    const { shells, hullMesh, insideOf } = hullLater(), made = shells(S, p.parts, p.corners)
+    if (!made.length) throw new KultureError("empty_result", "Está todo en un plano: no encierra ningún volumen.", { path: "from", hint: "Dale grosor con mesh.solidify." })
+    const group = made.length > 1 ? tx.add({ name: p.name }) : null, ids = made.map((h, i) => tx.add({ name: group ? `${group.id}.${i + 1}` : p.name, kind: "mesh", mesh: hullMesh(h), parent: group?.id ?? null, smooth: 1 }).id), sum = (l: number[]): number => l.reduce((a, b) => a + b, 0)
+    tx.focus(group?.id ?? ids[0])
+    const solid = Math.abs(insideOf(S)), full = sum(made.map((h) => h.volume))
+    return { id: group?.id ?? ids[0], ...(group ? { parts: ids } : {}), triangles: sum(made.map((h) => h.T.length / 3)), volume: { pieces: sig(solid), hull: sig(full) }, extra: `${Math.max(0, Math.round((full / solid - 1) * 100))} %` }
+  },
+})
+
+defineOp({
   name: "mesh.remesh",
   label: "Rehacer la malla",
   summary:
@@ -170,6 +201,66 @@ defineOp({
     tx.focus(o.id)
     const b = r.mesh.bbox()
     return { id: o.id, size: sig(size), verts: r.mesh.nv, faces: r.mesh.nf, volume, min: rv(b.min), max: rv(b.max) }
+  },
+})
+
+const INHERITED = ["uv", "colors", "marks", "morphs", "weights"] as const
+defineOp({
+  name: "mesh.retopo",
+  label: "Rehacer con cuadros que siguen la forma",
+  summary:
+    "Una malla nueva, limpia y toda de cuadros, que sigue la forma: las líneas van por donde se curva, por los cantos y por los bordes, con los nudos justos. Es la que se anima, se subdivide y se retoca bien: para una escultura, algo escaneado, arcilla, o lo que sale de mesh.boolean. Con `name`, la nueva es otra pieza y la original no se toca (después, io { action: 'capture' } le pasa el detalle fino); sin él, la sustituye. Para una piel pareja que además funda lo que se cruza y tape huecos, mesh.remesh; para menos triángulos sin importar cómo vayan, mesh.decimate.",
+  params: {
+    target: S.ref("La malla, también de arcilla o con modificadores: cuenta lo que se ve."),
+    faces: S.int("Cuántos cuadros, más o menos. Un personaje de juego, de 3000 a 10000.", { optional: true, min: 12, max: 400000 }),
+    size: S.num("O el lado de cada cuadro, en metros del objeto.", { optional: true, min: 1e-6 }),
+    sharp: S.num("Los cantos de más grados que esto se conservan, con una línea a cada lado. 180 = ninguno.", { default: 38, min: 1, max: 180 }),
+    mirror: S.any("Simétrica: \"x\", \"y\" o \"z\", por el centro del objeto (su origen), o { axis: \"x\", at: 0.1 }. Una cara o un cuerpo, siempre \"x\".", { optional: true }),
+    guides: S.any("Caminos por la superficie que las líneas tienen que seguir, en el mundo: [[[x, y, z], …], …]. Para un anillo alrededor del ojo o de la boca, el camino cerrado.", { optional: true }),
+    name: S.str("Nombre de la nueva; la original se queda como está.", { optional: true }),
+  },
+  examples: [{ target: "cabeza", faces: 5000, mirror: "x" }, { target: "estatua", size: 0.02, name: "estatua-limpia" }],
+  run(tx, p) {
+    // Lo que tiene huesos o gestos se rehace en reposo: la postura no es su forma
+    const o = tx.meshObj(p.target), mesh = o.skin || o.morphs ? neutralMesh(o) : evaluatedMesh(o), area = mesh.area(), axes = { x: 0, y: 1, z: 2 } as const
+    if (!mesh.nf || !(area > 0)) throw new KultureError("no_effect", `"${o.id}" no tiene superficie.`, { path: "target" })
+    if (p.faces !== undefined && p.size !== undefined) throw new KultureError("bad_params", "`faces` y `size` dicen lo mismo de dos maneras: deja una.", { path: "size" })
+    let size: number = p.size ?? Math.sqrt(area / (p.faces ?? 4000))
+    const expected = area / (size * size)
+    if (expected > 400_000) throw new KultureError("too_heavy", `Con cuadros de ${sig(size)} m saldrían unos ${Math.round(expected / 1000)} mil.`, { path: "size", hint: `Sube \`size\` a ${sig(Math.sqrt(area / 200_000))}.` })
+    let mirror: { axis: 0 | 1 | 2; at: number } | undefined
+    if (p.mirror !== undefined && p.mirror !== false) {
+      const w = typeof p.mirror === "string" ? { axis: p.mirror, at: 0 } : p.mirror as { axis?: unknown; at?: unknown }, axis = axes[w?.axis as "x"]
+      if (axis === undefined || (w.at !== undefined && typeof w.at !== "number")) throw new KultureError("bad_params", "`mirror` es \"x\", \"y\", \"z\" o { axis, at }.", { path: "mirror", received: p.mirror, example: { mirror: "x" } })
+      mirror = { axis, at: Number(w.at ?? 0) }
+      const b = mesh.bbox()
+      if (!(b.max[axis] - mirror.at > size && mirror.at - b.min[axis] > size)) throw new KultureError("bad_params", `"${o.id}" no llega a los dos lados de ese plano: va de ${sig(b.min[axis])} a ${sig(b.max[axis])} en ${"xyz"[axis]}.`, { path: "mirror", hint: "Se dice con { axis: 'x', at: donde esté su centro }." })
+    }
+    let guides: Vec3[][] | undefined
+    if (p.guides !== undefined) {
+      const back = m4.invert(worldMatrix(tx.state, o)), point = (q: unknown): boolean => Array.isArray(q) && q.length === 3 && q.every((x) => typeof x === "number" && Number.isFinite(x))
+      if (!Array.isArray(p.guides) || !p.guides.every((g: unknown) => Array.isArray(g) && g.length > 1 && g.every(point))) throw new KultureError("bad_params", "`guides` es una lista de caminos, cada uno con dos puntos [x, y, z] o más.", { path: "guides", example: { guides: [[[0, -0.1, 1.6], [0.03, -0.1, 1.6]]] } })
+      guides = (p.guides as Vec3[][]).map((g) => g.map((q) => m4.point(back, q)))
+    }
+    const make = (size: number): ReturnType<typeof RetopoOf> => retopoLater().retopo(mesh, { size, sharp: p.sharp, ...(guides ? { guides } : {}), ...(mirror ? { mirror } : {}) })
+    let r = make(size)
+    // Al cerrar la cuenta se quitan y se ponen filas: si se ha ido mucho de lo pedido, otra vez con el lado corregido
+    if (p.faces && r.mesh.nf && Math.abs(r.mesh.nf / p.faces - 1) > 0.15) { const again = make((size *= Math.sqrt(r.mesh.nf / p.faces))); if (again.mesh.nf && Math.abs(again.mesh.nf / p.faces - 1) < Math.abs(r.mesh.nf / p.faces - 1)) r = again }
+    if (!r.mesh.nf) throw new KultureError("empty_result", `Con cuadros de ${sig(size)} m no queda nada de "${o.id}": son mayores que ella.`, { path: "size", hint: "Pide más caras." })
+    const { gone } = r, id = p.name ? tx.add({ name: p.name, kind: "mesh", mesh: r.mesh, smooth: o.smooth, materials: [...o.materials], t: o.t, r: o.r, s: o.s, parent: o.parent }).id : o.id
+    // La nueva hereda lo que llevaba la vieja: cómo estaba desplegada y pintada, sus gestos y sus huesos
+    let got: string[] = []
+    if (p.name) got = transfer(tx, o.id, id, INHERITED, true)
+    else {
+      const old = tx.add({ name: `~${o.id} vieja`, mesh, t: o.t, r: o.r, s: o.s, parent: o.parent, materials: [...o.materials], smooth: o.smooth, ...(o.uv ? { uv: o.uv } : {}), ...(o.sheets ? { sheets: o.sheets } : {}), ...(o.marks ? { marks: o.marks } : {}), ...(o.skin ? { skin: o.skin } : {}), ...(o.morphs && !o.modifiers.length ? { morphs: o.morphs } : {}) })
+      tx.update(o.id, { modifiers: [], uv: undefined, sheets: undefined, marks: undefined, morphs: undefined, skin: undefined })
+      tx.setMesh(o.id, r.mesh)
+      got = transfer(tx, old.id, o.id, INHERITED, true)
+      tx.remove(old.id)
+    }
+    if (r.odd) tx.warnings.push(`mesh.retopo: ${r.odd} caras no son cuadros: hay sitios más estrechos que un cuadro. Con más caras salen todas.`)
+    tx.focus(id)
+    return { id, size: sig(size), verts: r.mesh.nv, faces: r.mesh.nf, quads: `${Math.round((1000 * (r.mesh.nf - r.odd)) / r.mesh.nf) / 10} %`, knots: r.knots, moved: { max: sig(gone.max), mean: sig(gone.mean) }, ...(got.length ? { got } : {}) }
   },
 })
 

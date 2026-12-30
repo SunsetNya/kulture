@@ -13,7 +13,7 @@ import { holdGround } from "./hold.ts"
 import { type Easel, PAINT_WORDS } from "./easel.ts"
 import { type Pen, type Sheet, penOf } from "./pens.ts"
 
-const FILES = ["oct", "scene", "sampler", "photo", "texture", "motion", "soup", "face", "bvh", "strike", "draw"]
+const FILES = ["oct", "lens", "scene", "sampler", "photo", "texture", "motion", "soup", "face", "bvh", "strike", "draw"]
 /** Lo mismo, con los rayos por la tarjeta (hold.ts). */
 const CAST = FILES.map((f) => (f === "soup" ? "mesh" : f === "bvh" ? "rays" : f))
 /** Posiciones dentro de una pluma. Los colores, en lineal; los tonos son lo que se multiplica el color del material. */

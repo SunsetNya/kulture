@@ -50,6 +50,20 @@ const poseAt = (state: State, id: string): Pose => (state.objects.get(id)! as Ri
 
 /** Los puntos de un cuerpo en una pose, en su espacio, sin lo que le cuelga. null si solo son huesos. */
 const flesh = ({ o, bulk }: Who, pose: Pose): Float64Array | null => (bulk.n ? bulkAt(bulk, o.rig, pose) : null)
+/**
+ * El mismo movimiento sin meterse en lo que tiene debajo, que está a la altura `z`: donde su carne bajaría de ahí, la cadera sube lo que falte, y lo hace poco a poco. `over`:
+ * qué puntos están encima de ello (sin decirlo, todos). Los pies y las manos siguen donde estaban.
+ */
+function above(w: Who, act: Act, z: number, over?: (p: Vec3) => boolean): Act {
+  if (!w.bulk.n) return act
+  const N = Math.max(8, Math.ceil(act.long * 14)), short = Array.from({ length: N + 1 }, (_, k) => { const P = flesh(w, poseOf(w.b, act.at((act.long * k) / N)))!; let low = Infinity; for (let i = 0; i < P.length; i += 3) if (P[i + 2] < low && (!over || over([P[i], P[i + 1], P[i + 2]]))) low = P[i + 2]; return Math.max(0, Math.min(0.06 * w.b.size, z - low)) })
+  if (short.every((d) => d < 1e-3 * w.b.size)) return act
+  // Lo más que falta alrededor de cada instante, y suavizado: nunca menos de lo que hace falta
+  const most = short.map((_, k) => Math.max(...short.slice(Math.max(0, k - 2), k + 3))), lift = most.map((_, k) => { let s = 0, n = 0; for (let q = -2; q <= 2; q++) { const g = 3 - Math.abs(q), v = most[Math.min(N, Math.max(0, k + q))]; s += g * v; n += g } return s / n })
+  lift[0] = short[0]
+  lift[N] = short[N]
+  return { ...act, at: (t) => { const x = Math.min(N, Math.max(0, (t / act.long) * N)), k = Math.min(N - 1, Math.floor(x)), u = x - k, up = lift[k] + (lift[k + 1] - lift[k]) * u * u * (3 - 2 * u), s = act.at(t); return up > 0 ? { ...s, hips: [s.hips[0], s.hips[1], s.hips[2] + up] } : s } }
+}
 /** Lo gordo que es un hueso suyo: lo que hay de su eje a la piel. `toward`: solo hacia ese lado, y lo más que hay. */
 const girth = ({ o, bulk }: Who, bone: string, toward?: Vec3): number => girthIn(bulk, o.rig, bone, toward)
 
@@ -136,7 +150,7 @@ export function perform(tx: Tx, p: Record<string, any>): Record<string, unknown>
     if (at && bench) sitOn(at.thing, bench, at.foot, at.here, at.size, at.who.metre)
     // Sin silla, o en algo que es suelo: una alfombra, el césped
     else if (!at || Math.abs(wholeBox(at.s, at.thing).max[2] - at.here[2]) < 0.08 * at.size) {
-      t = full(does, (w, held) => ({ ...sitDown(w.b, held, girthOf(w)), as: "sentarse en el suelo" }))
+      t = full(does, (w, held) => ({ ...above(w, sitDown(w.b, held, girthOf(w)), w.b.floor), as: "sentarse en el suelo" }))
       Object.assign(out, { on: at?.thing.id ?? "suelo", seat: 0 })
     } else throw new KultureError("bad_params", `No encuentro dónde sentarse en "${at.thing.id}": hace falta algo plano de ${r3(0.12 * at.size)} m de lado, entre ${r3(0.1 * at.size)} y ${r3(0.62 * at.size)} m por encima del suelo.`, { path: "on", hint: "Sin `on`, se sienta en el suelo." })
   } else if (does === "crouch") t = full(does, (w, held) => acts().crouch(w.b, held, Math.min(0.78, p.height !== undefined ? p.height / w.metre / w.b.leg : 0.55)))
@@ -144,7 +158,7 @@ export function perform(tx: Tx, p: Record<string, any>): Record<string, unknown>
     // La rodilla y la puntera, justo en el suelo: se mira con su propia carne
     const g = girthOf(w)
     let pad = g.knee
-    for (let n = 0; n < 2; n++) { const low = lowest(flesh(w, poseOf(w.b, last(acts().kneel(w.b, held, -1, g, pad))))); if (low === null || Math.abs(low - w.b.floor) < 1e-3 * w.b.size) break; pad += w.b.floor - low }
+    for (let n = 0; n < 6; n++) { const low = lowest(flesh(w, poseOf(w.b, last(acts().kneel(w.b, held, -1, g, pad))))); if (low === null || Math.abs(low - w.b.floor) < 1e-3 * w.b.size) break; pad += w.b.floor - low }
     return acts().kneel(w.b, held, -1, g, pad)
   })
   else if (does === "lie" && bed) {
@@ -159,12 +173,12 @@ export function perform(tx: Tx, p: Record<string, any>): Record<string, unknown>
     const { edge, head, deep } = side
     t = full(does, (w, held, W) => {
       const back = m4.invert(W), e = m4.point(back, edge), in0 = Math.min(0.5 * deep, Math.max(0.19 * at.size, 0.2 * deep + 0.1 * at.size)) / w.metre
-      return { ...recline(w.b, held, girthOf(w), e[2], m4.dir(back, head)[0] > 0 ? 1 : -1, e[1] + in0 - w.b.mid[1] - held.hips[1]), as: "acostarse" }
+      return { ...above(w, recline(w.b, held, girthOf(w), e[2], m4.dir(back, head)[0] > 0 ? 1 : -1, e[1] + in0 - w.b.mid[1] - held.hips[1]), e[2], (p) => p[1] > e[1] + 0.03 * w.b.size && p[2] > e[2] - 0.08 * w.b.size), as: "acostarse" }
     })
     Object.assign(out, { on: bed, seat: r3(side.z), head: rv(head) })
   } else if (does === "lie") {
     t = roomToLie(tx, id, name, t, nested, walks)
-    t = full(does, (w, held) => feats().lie(w.b, held, girthOf(w)))
+    t = full(does, (w, held) => above(w, feats().lie(w.b, held, girthOf(w)), w.b.floor))
   }
   else if (does === "fall") t = full(does, (w, held) => feats().fallAhead(w.b, held, girthOf(w), 9.81 / w.metre), 1)
   else if (does === "dance" || does === "wait") {
@@ -246,10 +260,10 @@ function girthOf(w: Who): Girth {
 /** Se levanta de como esté. Devuelve cuándo está de pie. */
 function standUp(tx: Tx, id: string, name: string, t: number, was: NonNullable<ReturnType<typeof postureAt>>, speed: number, made: string[]): number {
   const go = (make: Making, fast = speed, more = false): number => (t = act(tx, id, name, t, "stand", make, fast, made, more).end)
-  if (was === "prone") go((w, held) => feats().pushUp(w.b, held, girthOf(w)), speed, true), go((w) => feats().backwards(feats().getDown(w.b, plain(w.b), girthOf(w))))
-  else if (was === "fours") go((w) => feats().backwards(feats().getDown(w.b, plain(w.b), girthOf(w))))
-  else if (was === "back") go((w) => feats().backwards(feats().lie(w.b, plain(w.b), girthOf(w)), 1.05))
-  else if (was === "ground") go((w) => feats().backwards(sitDown(w.b, plain(w.b), girthOf(w)), 1.05))
+  if (was === "prone") go((w, held) => feats().pushUp(w.b, held, girthOf(w)), speed, true), go((w) => feats().backwards(above(w, feats().getDown(w.b, plain(w.b), girthOf(w)), w.b.floor)))
+  else if (was === "fours") go((w) => feats().backwards(above(w, feats().getDown(w.b, plain(w.b), girthOf(w)), w.b.floor)))
+  else if (was === "back") go((w) => feats().backwards(above(w, feats().lie(w.b, plain(w.b), girthOf(w)), w.b.floor), 1.05))
+  else if (was === "ground") go((w) => feats().backwards(above(w, sitDown(w.b, plain(w.b), girthOf(w)), w.b.floor), 1.05))
   // De la cama, por donde se acostó: lo mismo al revés, y ya sentado en el borde, de pie
   else if (was === "bed") {
     const o = rigObject(tx, id) as Rig, play = (o.motion?.plays ?? []).filter((x) => x.start <= t + 1e-6 && /^acostarse(\.\d+)?$/.test(x.clip)).at(-1)!, clip = o.rig.clips[play.clip], n = clip.keys.length

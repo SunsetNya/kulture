@@ -278,8 +278,10 @@ test("un archivo que falta, roto o que quiere salir de su carpeta no pasa de un 
   writeFileSync(join(k.root, "fuera.glb"), good)
   fails("../fuera.glb", /not_found/)
   fails("no-esta.glb", /not_found.*library/s)
+  put(k, "x.c4d", "algo")
+  fails("x.c4d", /glb/)
   put(k, "x.blend", "algo")
-  fails("x.blend", /glb/)
+  fails("x.blend", /x\.blend.*Blender/s)
   // Estropeado al azar: o se importa algo, o hay un error de Kulture. Nunca otra cosa
   let seed = 7
   const rnd = (n: number) => (seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) % n

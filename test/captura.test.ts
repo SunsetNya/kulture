@@ -6,6 +6,7 @@ import assert from "./asegura.ts"
 import { mkdirSync, mkdtempSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { worldBox } from "../src/core/doc.ts"
 import { Kulture } from "../src/engine.ts"
 import { readImage } from "../src/io/image.ts"
 
@@ -84,4 +85,16 @@ test("con `faces`, la ligera se saca sola de las piezas finas: barro, algo girad
 test("mesh.proxy deja como está lo que ya es ligero, y avisa si no puede bajar tanto", () => {
   const k = fresh(); go(k, { op: "mesh.box", name: "caja", size: 1 })
   const r = go(k, { op: "mesh.proxy", from: ["caja"], name: "p", faces: 500 }).results[0]; assert.equal(r.triangles.after, 12); assert.ok(k.doc.state.objects.get("p").uv)
+})
+test("una uña sale donde está, y no como su lámina extendida", () => {
+  const k = fresh()
+  // Un dedo azul con su uña blanca, y una rejilla ligera que pasa justo por encima de los dos
+  go(k, { op: "material.create", name: "azul", color: "#2040d0" }, { op: "material.create", name: "blanca", color: "#ffffff" }, { op: "clay.create", name: "dedo", resolution: 160, material: "azul", parts: [{ name: "f", shape: "limb", path: [[-0.03, 0, 0], [0, 0, 0]], radius: [0.008, 0.0075] }] }, { op: "clay.bake", target: "dedo" })
+  go(k, { op: "mesh.nail", on: "dedo", name: "una", at: [-0.004, 0, 0.0075], along: [1, 0, 0], out: [0, 0, 1], material: "blanca" })
+  const alto = 0.0092; go(k, { op: "mesh.build", name: "ligera", uv: true, rows: Array.from({ length: 13 }, (_, j) => Array.from({ length: 13 }, (_, i) => [-0.03 + (0.04 * i) / 12, -0.006 + (0.012 * j) / 12, alto])) })
+  const r = k.io({ action: "capture", target: "ligera", from: ["dedo", "una"], size: 256, reach: 0.006, shade: 0 }), c = map(r.files.color)
+  // Desde arriba, por el eje del dedo: donde un rayo da primero en la uña, blanco; antes de ella, azul
+  const box = worldBox(k.doc.state, k.doc.state.objects.get("una")), [x0, x1] = [box.min[0], box.max[0]], u = (x: number): number => (x + 0.03) / 0.04
+  for (const t of [0.25, 0.4, 0.55, 0.7, 0.85]) { const q = c.at(u(x0 + (x1 - x0) * t), 0.5); assert.ok(q[0] > 200 && q[1] > 200, `uña al ${t * 100} %: ${q}`) }
+  const piel = c.at(u(x0 - 0.006), 0.5); assert.ok(piel[2] > 150 && piel[0] < 90, `piel ${piel}`)
 })

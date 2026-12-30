@@ -321,7 +321,7 @@ test("GLB: cien copias con textura, de muchos tamaños, llevan unas pocas textur
 
 test("GLB: un esqueleto en espejo sale sin escalas negativas y con la malla donde se ve", async () => {
   const k = fresh()
-  assert.ok(k.do({ script: `mesh.cylinder("cola", { radius: 0.2, height: 3, rings: 12, at: [0, 0, 1.5] }); rig.create({ name: "esq", template: "chain", count: 3, prefix: "h", from: [0, 0, 0], to: [0, 0, 3], bind: ["cola"] })
+  assert.ok(k.do({ script: `mesh.cylinder("cola", { radius: 0.2, height: 3, rings: 12, at: [0, 0, 1.5] }); rig.create({ name: "esq", template: "chain", count: 3, prefix: "h", from: [0, 0, 0], to: [0, 0, 3] }); rig.bind(["cola"], { rig: "esq", volume: false })
     mesh.box("gorro", { size: 0.3, at: [0.4, 0, 3], parent: "cola" }); mesh.box("collar", { size: 0.1, at: [0, 0.5, 1], parent: "esq" }); object.empty("g", { children: ["esq", "cola"] }); object.transform("g", { scale: [-1, 1, 1], rotate: [0, 0, 20] })` }).ok)
   assert.ok(k.do({ ops: [{ op: "rig.pose", target: "esq", bones: { "h.2": { rotate: [0, 40, 10] } } }, { op: "anim.create", target: "esq", name: "giro", duration: 0.2 }, { op: "anim.key", target: "esq", clip: "giro", time: 0, pose: "rest" }, { op: "anim.key", target: "esq", clip: "giro", time: 0.1 }] }).ok)
   const { file } = (await k.io({ action: "export", format: "glb", file: "espejo.glb" })) as any, { gltf, floats, matrix, view } = readGLB(file)

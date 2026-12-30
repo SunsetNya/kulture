@@ -3,7 +3,7 @@
 // delante y el vídeo espera. La exposición se mide al principio en unos cuantos fotogramas y es la misma en todo el plano: si cada uno
 // midiera la suya, la imagen respiraría.
 
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import type { Background, SceneSettings } from "../core/scene.ts"
 import { type DrawnSheet, joinSheet } from "../draw/pens.ts"
@@ -22,6 +22,8 @@ import { Stage } from "../render/stage.ts"
 import type { DevelopSettings, EnvMap, PackedScene, Reel, Renderer } from "../render/types.ts"
 import { photoCuts, photosOf } from "../tex/ir.ts"
 import { photoStamp } from "../tex/photos.ts"
+import { listens } from "../core/time.ts"
+import type { Around } from "../render/around.ts"
 import { reelStamp } from "../tex/reel.ts"
 import { Kept, fingerprint } from "./kept.ts"
 import { type Shot, lookingFrom } from "./shot.ts"
@@ -32,7 +34,7 @@ import { Tape, groupStarts } from "./tape.ts"
 import { writeGIF } from "./gif.ts"
 import type { Titles } from "./titles.ts"
 import { blend } from "./blend.ts"
-import { dissolve, onBoard, vanish } from "./clear.ts"
+import { dissolve, onBoard, onto, vanish } from "./clear.ts"
 import { type Tiles, joinTiles } from "./sheet.ts"
 import type { Finish } from "../lab/reel.ts"
 import { CODER } from "./windows.ts"
@@ -65,6 +67,10 @@ export type Order = {
   tiles?: Tiles
   /** El acabado de cada fotograma (lab/reel.ts). Va debajo de los rótulos. */
   finish?: Finish
+  /** Un vídeo o una foto detrás de lo que se rueda: la imagen de cada segundo, en RGB y a la medida del vídeo. `name`: cuál es. */
+  behind?: { name: string; at: (t: number) => Uint8Array }
+  /** Para gafas: la esfera desenrollada, o dos ojos. */
+  around?: Around
   /** Sin sonido, aunque la escena lo tenga. */
   mute?: boolean
   /** Segundos como mucho; 0 = los que hagan falta. */
@@ -101,6 +107,10 @@ export function voiceOf(state: State, shot: Shot, aspect: number, frames = shot.
 /** Un poco de sitio para que otros encargos del mismo hilo se atiendan entre fotograma y fotograma. */
 const breath = (): Promise<void> => new Promise((r) => setImmediate(r))
 
+/** La escena sin lo que suena, que no cambia lo que se ve; menos si hay una cuenta que lo escucha. */
+function unheard(state: State): object {
+  return listens(state) ? state : { ...state, scene: { ...state.scene, sounds: [], mix: null } }
+}
 export class Shoot {
   readonly order: Order
   readonly watch: Watch
@@ -154,7 +164,7 @@ export class Shoot {
     this.order = order
     this.tell = tell
     this.cuts = order.shot.cuts.map((c) => c.frame)
-    this.titles = titlesLater().titlesOf(order.state, order.width, order.height)
+    this.titles = order.around ? null : titlesLater().titlesOf(order.state, order.width, order.height)
     this.watch = new Watch(order.width, order.height, order.shot.frames, this.cuts, this.meant())
     this.laid = new Promise((ok) => (this.lay = () => void setImmediate(ok)))
     this.done = this.run().catch((e) => {
@@ -220,7 +230,7 @@ export class Shoot {
     } else if (order.render) this.evs = await this.expose()
     const log = key ? kept ?? Kept.start(order.keep, key, { evs: this.evs, coder: CODER }) : null
     const tape = new Tape({
-      width, height, fps: shot.fps, qp: QP, gop: GOP, cuts: this.cuts, ready: kept?.done.map((d) => d.coded) ?? [], ...(his ? {} : { outside: shot.frames }), ...(order.render ? { threads: 1 } : {}),
+      width, height, fps: shot.fps, around: this.order.around, qp: QP, gop: GOP, cuts: this.cuts, ready: kept?.done.map((d) => d.coded) ?? [], ...(his ? {} : { outside: shot.frames }), ...(order.render ? { threads: 1 } : {}),
       onFrame: (i, coded) => log?.add({ note: watch.notes[i], thumb: watch.thumbs[i], coded }),
     })
     // Un .mov para montar, con su transparencia: se va escribiendo según sale
@@ -274,16 +284,17 @@ export class Shoot {
 
   /** ¿Se guarda con su transparencia? */
   get clear(): boolean {
-    return (this.order.render?.develop.background ?? this.order.ink?.background) === "transparent"
+    return !this.order.behind && (this.order.render?.develop.background ?? this.order.ink?.background) === "transparent"
   }
   /** Un fundido entre dos cámaras. */
   private merge(px: Uint8Array | Uint8ClampedArray, channels: 3 | 4, other: { px: ArrayLike<number>; channels: 3 | 4 }, k: number): void {
-    if (this.clear) dissolve(px, other.px, k)
+    if (this.clear || this.order.behind) dissolve(px, other.px, k)
     else blend(px, channels, other.px, k, other.channels)
   }
   /** Lo que va encima de la imagen, y se apunta cómo queda. */
   private dress(i: number, px: Uint8Array | Uint8ClampedArray, channels: 3 | 4, seen: readonly Seen[]): void {
-    const { shot, width, height, ink, finish } = this.order, { clear } = this
+    const { shot, width, height, ink, finish, behind } = this.order, { clear } = this
+    if (behind) onto(px, behind.at(shot.time(i)))
     if (finish) { const done = labLater().finished(finish, px, channels, width, height, i, shot.time(i)); if (channels === 4) px.set(done); else for (let k = 0, p = 0; p < px.length; k += 4, p += 3) { px[p] = done[k]; px[p + 1] = done[k + 1]; px[p + 2] = done[k + 2] } }
     this.titles?.draw(px, channels, shot.time(i))
     // Lo transparente no se funde con un color: aparece y se va
@@ -320,21 +331,22 @@ export class Shoot {
   private async loose(dir: string): Promise<void> {
     const { order, watch } = this, { shot, width, height } = order, name = (i: number): string => join(dir, `${String(i + 1).padStart(5, "0")}.${order.deep?.spec.kind ?? "png"}`), pace = { width, height }
     mkdirSync(dir, { recursive: true })
-    if (order.render && !Array.from({ length: shot.frames }, (_, i) => name(i)).every((f) => existsSync(f))) {
+    const since = order.render ? this.sameAs(dir) : 0, done = (i: number): boolean => existsSync(name(i)) && (!since || statSync(name(i)).mtimeMs >= since)
+    if (order.render && !Array.from({ length: shot.frames }, (_, i) => i).every(done)) {
       await this.prepare()
       // La exposición medida se queda en la carpeta: lo que se ruede otro día tiene que casar
       const card = join(dir, "exposicion.json")
-      this.evs = existsSync(card) ? (JSON.parse(readFileSync(card, "utf8")) as number[]) : await this.expose()
-      if (order.render.develop.exposure === "auto" && !existsSync(card)) writeFileSync(card, JSON.stringify(this.evs))
+      this.evs = existsSync(card) && (!since || statSync(card).mtimeMs >= since) ? (JSON.parse(readFileSync(card, "utf8")) as number[]) : await this.expose()
+      if (order.render.develop.exposure === "auto" && !(existsSync(card) && (!since || statSync(card).mtimeMs >= since))) writeFileSync(card, JSON.stringify(this.evs))
     }
-    this.has = (i) => existsSync(name(i))
+    this.has = done
     const prints = new Prints(width, height)
     for (let i = 0; i < shot.frames; i++) {
-      if (existsSync(name(i))) {
-        const done = readImage(readFileSync(name(i)), name(i))
-        if (done.width !== width || done.height !== height) throw new Error(`"${name(i)}" mide ${done.width} × ${done.height} y ahora se pide ${width} × ${height}: borra la carpeta o usa otra`)
-        const px = done.bits === 16 ? Uint8Array.from(done.data, (v) => v >> 8) : done.data
-        watch.add(shot.time(i), this.clear && done.channels === 4 ? onBoard(px, width, height) : px, this.clear && done.channels === 4 ? 3 : (done.channels as 3 | 4), [])
+      if (done(i)) {
+        const was = readImage(readFileSync(name(i)), name(i))
+        if (was.width !== width || was.height !== height) throw new Error(`"${name(i)}" mide ${was.width} × ${was.height} y ahora se pide ${width} × ${height}: borra la carpeta o usa otra`)
+        const px = was.bits === 16 ? Uint8Array.from(was.data, (v) => v >> 8) : was.data
+        watch.add(shot.time(i), this.clear && was.channels === 4 ? onBoard(px, width, height) : px, this.clear && was.channels === 4 ? 3 : (was.channels as 3 | 4), null)
         this.resumed++
         continue
       }
@@ -376,7 +388,25 @@ export class Shoot {
     const { state, shot, width, height, render } = this.order, photos = photosOf([...state.materials.values()]).flatMap((p) => [photoStamp(p.maps), ...(p.video ? [reelStamp(p.video)] : [])])
     const { cast, notes: _, time: _t, at: _a, ...plan } = shot, eyes = [0, shot.frames >> 1, shot.frames - 1].map((i) => shot.at(i).eye)
     // Lo que suena no cambia los fotogramas
-    return fingerprint(VERSION, GOP, QP, { ...state, scene: { ...state.scene, sounds: [], mix: null } }, photos, plan, [...cast.keys()], eyes, width, height, { ...render, device: undefined, threads: undefined }, ...(this.order.finish ? [this.order.finish.asked] : []))
+    return fingerprint(VERSION, GOP, QP, unheard(state), photos, plan, [...cast.keys()], eyes, width, height, { ...render, device: undefined, threads: undefined }, ...(this.order.finish ? [this.order.finish.asked] : []), ...(this.order.around ? [this.order.around] : []), ...(this.order.behind ? [this.order.behind.name] : []))
+  }
+
+  /**
+   * Desde cuándo valen los fotogramas que haya en una carpeta (0: todos). Si se hicieron con la escena de otra manera, ninguno de los de antes: mezclados con
+   * los nuevos, el vídeo saltaría de una a otra. La versión de Kulture no cuenta: un plano de varios días no se tira por ponerse al día. De qué escena son se
+   * apunta aparte, y la carpeta solo lleva imágenes.
+   */
+  private sameAs(dir: string): number {
+    const { state, shot, width, height, render, finish, around, behind, keep, deep } = this.order, card = join(keep, `carpeta-${fingerprint(dir)}.json`)
+    const key = fingerprint(unheard(state), shot.from, shot.fps, shot.at(0).camera, shot.at(0).eye, width, height, { ...render, device: undefined, threads: undefined }, finish?.asked, around, behind?.name, deep && { ...deep, version: undefined, passes: deep.passes && [...deep.passes.passes] })
+    let was: { key: string; since: number } | null = null
+    try { was = JSON.parse(readFileSync(card, "utf8")) } catch {}
+    if (was?.key === key) return was.since
+    const since = was ? Date.now() : 0
+    if (was && readdirSync(dir).some((f) => /^\d{5}\./.test(f))) this.heed(["La escena ha cambiado desde los fotogramas que había en la carpeta: los hago otra vez."])
+    mkdirSync(keep, { recursive: true })
+    writeFileSync(card, JSON.stringify({ key, since }))
+    return since
   }
 
   /** La exposición de cada plano: la que pediría el fotograma de en medio de los que se miden. Tras un corte se mide otra vez. */
@@ -404,7 +434,7 @@ export class Shoot {
   private async prepare(): Promise<void> {
     const { state, shot, render, renderer } = this.order, { cast } = this.stage
     this.scout()
-    const needs = { air: !!state.scene.fog || [...state.objects.values()].some((o) => o.volume), motion: this.stage.moving, stirs: this.stage.stirs, photos: photosOf([...state.materials.values()]).length > 0, picky: this.clear || [...state.objects.values()].some((o) => o.visibleTo || o.role), cutout: [...state.materials.values()].some((m) => m.layers?.some((l) => l.set.photo && photoCuts(l.set.photo))), denoise: render!.denoise }
+    const needs = { air: !!state.scene.fog || [...state.objects.values()].some((o) => o.volume), motion: this.stage.moving, stirs: this.stage.stirs, photos: photosOf([...state.materials.values()]).length > 0, picky: this.clear || !!this.order.behind || [...state.objects.values()].some((o) => o.visibleTo || o.role), cutout: [...state.materials.values()].some((m) => m.layers?.some((l) => l.set.photo && photoCuts(l.set.photo))), denoise: render!.denoise }
     // No se la espera: el primer fotograma ya lo hará
     if (render!.device !== "cpu" && render!.threads === undefined) void renderer?.warm?.(needs)
     // De cada malla del plano, la primera vez que sale; un líquido lleva otra en cada fotograma, y esas se hacen al llegar
@@ -455,7 +485,7 @@ export class Shoot {
     const during = (u: number): ReturnType<Shot["at"]> => shot.at(i, i - half + 2 * half * u, by)
     // Una medida de luz (sin obturador) va por el mismo camino que los fotogramas, con todo quieto: así deja las listas y el sombreador hechos para ellos
     const motion = !half && render!.shutter && stage.moving ? { from: state, to: state, at: () => state, ...(eye ? { eye: () => eye } : {}) } : half ? { from: during(0).state, to: during(1).state, at: (u: number) => during(u).state, ...(eye ? { eye: (u: number) => during(u).eye! } : {}) } : undefined
-    const packed = packScene(state, { ...size, ...(eye ? { eye } : { camera }), ...(motion ? { motion } : {}), ...(render!.caustics ? { caustics: true } : {}), ...(this.clear ? { sheer: true } : {}), image, stage })
+    const packed = packScene(state, { ...size, ...(eye ? { eye } : { camera }), ...(motion ? { motion } : {}), ...(render!.caustics ? { caustics: true } : {}), ...(this.clear || this.order.behind ? { sheer: true } : {}), ...this.order.around, image, stage })
     this.lay()
     this.heed(packed.warnings)
     return packed

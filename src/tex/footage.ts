@@ -25,6 +25,7 @@ export function withPhotos(layers: readonly Layer[], f: (p: Photo) => Photo): re
     if (out.image) out.image = f(out.image)
     for (const k of ["and", "or"]) if (out[k]) out[k] = list(out[k] as Mask[], mask)
     if (out.not !== undefined) out.not = mask(out.not)
+    if (out.with) { const w = Object.entries(out.with as Record<string, Mask>), b = w.map(([k, v]) => [k, mask(v)] as const); if (b.some(([, v], i) => v !== w[i][1])) out.with = Object.fromEntries(b) }
     return Object.entries(out).some(([k, v]) => v !== (m as Record<string, unknown>)[k]) ? (out as Mask) : m
   }
   return list(layers, (l) => {

@@ -1,6 +1,7 @@
 // Telas: manteles, cortinas, cojines y cualquier malla que deba caer, colgar o hincharse. El resultado es una malla
 // quieta, que recuerda su patrón plano para que el dibujo de la tela siga los pliegues.
 
+import { forcesFor } from "../core/force.ts"
 import { type Box, type Mat4, type Vec3, boxCenter, boxSize, boxUnion, boxValid, emptyBox, boxGrow, m4, r3, rv, v3 } from "../math/vec.ts"
 import { type Tx, defineOp, runOp } from "../core/ops.ts"
 import { memo } from "../core/memo.ts"
@@ -547,7 +548,8 @@ defineOp({
     if (p.faces && p.record) throw new KultureError("bad_params", "`faces` no va con `record`: cada fotograma lleva los mismos vértices.", { path: "faces", hint: "Sube `detail`: es el lado de los triángulos." })
     const world = new Float64Array(mesh.nv * 3), near = obstacles(tx, boxOf(moved(mesh.P, W, world)), p.against, [o.id]), { target: _, name: __, material: ___, against: ____, start: _____, ...how } = p
     // Todo de lo que sale: la malla, su patrón, dónde está, cómo se pide y con qué choca
-    const r = memo("suelta", { mesh, flat, W, how, against: near.parts }, () => {
+    const forces = forcesFor(tx.state, o.id, p.start, p.seconds + (p.record && p.loop ? WARM + BLEND : 0))
+    const r = memo("suelta", { mesh, flat, W, how, against: near.parts, ...(forces ? { forces } : {}) }, () => {
       let pattern = mesh.withPositions(flat.map((v, i) => v * scale[i % 3]))
       const area = areaOf(pattern), detail = autoSize(area, p.detail)
       // Se afina ya al tamaño de partida, para que un punto sujeto tenga su vértice
@@ -558,7 +560,7 @@ defineOp({
       for (let i = 0; i < f0.parents.length; i += 2) for (let k = 0; k < 3; k++) local.push((local[f0.parents[i] * 3 + k] + local[f0.parents[i + 1] * 3 + k]) / 2)
       const start = moved(local, W, new Float64Array(local.length)), pin = pins(p.pin, pattern.withPositions(local), Array.from(start), W)
       if (p.fill) for (const n of pattern.edges().flat().many) if (n === 1) throw new KultureError("bad_params", `"${o.id}" está abierta: el relleno se saldría.`, { path: "fill", hint: "Usa una pieza cerrada, o cloth.cushion." })
-      const r = solver().simulate({ pattern, start, detail, fabric, collider: buildCollider(near.parts), gap: 0.0015 + p.thickness / 2, gravity: p.gravity, seconds: p.seconds + (p.record && p.loop ? WARM + BLEND : 0), self: !p.fill, seed: p.seed, keep: p.keep, wind: windOf(p.wind), ...(p.record ? { film: { fps: FPS, from: p.loop ? WARM : 0 } } : {}), ...(p.fill ? { fill: p.fill } : {}), ...(pin ? { pin } : {}) })
+      const r = solver().simulate({ pattern, start, detail, fabric, collider: buildCollider(near.parts), gap: 0.0015 + p.thickness / 2, gravity: p.gravity, seconds: p.seconds + (p.record && p.loop ? WARM + BLEND : 0), self: !p.fill, seed: p.seed, keep: p.keep, wind: windOf(p.wind), ...(forces ? { forces } : {}), ...(p.record ? { film: { fps: FPS, from: p.loop ? WARM : 0 } } : {}), ...(p.fill ? { fill: p.fill } : {}), ...(pin ? { pin } : {}) })
       const inv = m4.invert(W), home = (w: Float64Array): Float64Array => moved(w, inv, new Float64Array(w.length)), slim = p.thickness / Math.cbrt(scale[0] * scale[1] * scale[2]), frames = p.record ? framesOf(r, slim, home, p.loop) : null, x = home(p.record ? r.frames![0] : r.positions)
       const named = r.pattern.regions.length > 1 ? r.pattern : new PolyMesh(r.pattern.P, r.pattern.FO, r.pattern.FV, r.pattern.FR.map(() => 1), r.pattern.FM, ["", "cloth"])
       const plain = named.withPositions(named.P.map((v, i) => v / scale[i % 3])), few = p.faces ? fewer(plain, x, slim, W, p.faces) : null
@@ -570,7 +572,7 @@ defineOp({
     const { motion } = withoutFilm(o, WAVE)
     tx.update(o.id, { motion, mesh: frames ? out.mesh.withPositions([...frames[0]]) : out.mesh, pattern: { P: out.pattern, FV: out.mesh.FV }, clay: undefined, skin: undefined, morphs: undefined, smooth: 180 })
     const film = frames ? played(tx, o.id, WAVE, frames, p.start, p.loop) : {}
-    if (frames && p.wind) r.stats.still = true
+    if (frames && (p.wind || forces)) r.stats.still = true
     return { ...report(tx, o.id, r, touched(tx, r.box, near.ids), r.held), ...film }
   },
 })
@@ -638,8 +640,9 @@ function alive(tx: Tx, o: Obj, p: Record<string, any>, mesh: PolyMesh, flat: num
     if (carried?.frame !== frame) carried = { frame, P: at(frame) }
     return [q[0] + carried.P[v * 3] - start[v * 3], q[1] + carried.P[v * 3 + 1] - start[v * 3 + 1], q[2] + carried.P[v * 3 + 2] - start[v * 3 + 2]]
   }
+  const forces = forcesFor(tx.state, o.id, Math.max(0, p.start - warm / LIVE), (warm + count) / LIVE)
   const walls = movingCollider((frame) => { const s = moment(frame); return near.ids.map((id) => { const x = s.objects.get(id)!; return { mesh: evaluatedMesh(x), world: worldMatrix(s, x) } }) })
-  const detail = p.detail ?? Math.max(0.006, Math.sqrt((areaOf(pattern) * 4) / 24_000)), r = solver().simulate({ pattern, start, detail, fabric, collider: null, gap: 0.0015 + p.thickness / 2, gravity: p.gravity, seconds: (warm + count) / LIVE, self: true, seed: p.seed, wind: windOf(p.wind), keep: p.keep, film: { fps: LIVE, from: warm / LIVE }, moving: { walls, spot, ...(p.hold ? { hold: { to: at, hertz: p.hold } } : {}) }, ...(cut ? { reach: cut.map((v) => v * p.slack) } : {}), ...(pin ? { pin } : {}) })
+  const detail = p.detail ?? Math.max(0.006, Math.sqrt((areaOf(pattern) * 4) / 24_000)), r = solver().simulate({ pattern, start, detail, fabric, collider: null, gap: 0.0015 + p.thickness / 2, gravity: p.gravity, seconds: (warm + count) / LIVE, self: true, seed: p.seed, wind: windOf(p.wind), ...(forces ? { forces } : {}), keep: p.keep, film: { fps: LIVE, from: warm / LIVE }, moving: { walls, spot, ...(p.hold ? { hold: { to: at, hertz: p.hold } } : {}) }, ...(cut ? { reach: cut.map((v) => v * p.slack) } : {}), ...(pin ? { pin } : {}) })
   if (!r.frames!.every((f) => Number.isFinite(f[0]))) throw new KultureError("internal", "La tela se ha desbocado y no se ha guardado nada.", { hint: "Más `warm`, menos detalle, o menos cosas con las que choque (`against`)." })
   const slim = p.thickness / Math.cbrt(scale[0] * scale[1] * scale[2]), plain = r.pattern.withPositions(r.pattern.P.map((v, i) => v / scale[i % 3]))
   let done: ReturnType<typeof thicken> | null = null

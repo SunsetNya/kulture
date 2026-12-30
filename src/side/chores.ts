@@ -3,6 +3,7 @@
 
 import { Document, type Head, type Obj, type State, isShown } from "../core/doc.ts"
 import { KultureError } from "../core/errors.ts"
+import type { Gaze } from "../core/gaze.ts"
 import { passing } from "../core/common.ts"
 import { gid, lastRev } from "../core/ident.ts"
 import type { Held } from "../core/team.ts"
@@ -90,6 +91,11 @@ export const CHORES: Record<string, (k: Kulture, data: any, doc: any, say: Say) 
     if (req.action === "export") await k.forgetBakes()
     return { value }
   },
+  /** Las imágenes de una captura. Lo que cambia en el documento lo hace luego el hilo principal: aquí se perdería. */
+  capture(k, { req, ...lent }: { req: Record<string, any> } & Lent, { state }: { state: State }) {
+    lend(k, lent, state)
+    return { value: k.captureImages(req) }
+  },
   async open(_k, { file }: { file: string }) {
     const doc = await loadProjectSoon(file)
     return { value: { name: doc.name, label: doc.history[doc.cursor].label }, doc: doc.state }
@@ -144,6 +150,12 @@ export const CHORES: Record<string, (k: Kulture, data: any, doc: any, say: Say) 
   async render(k, { req, ...lent }: { req: Record<string, any> } & Lent, { state }: { state: State }) {
     const since = lend(k, lent, state), answer = await k.render(req)
     return { value: { answer, marks: learnt(k, since) } }
+  },
+  /** Lo que ve la persona, con la luz de verdad: los puntos, tal cual. */
+  async live(k, { gaze, ...lent }: { gaze: Gaze } & Lent, { state }: { state: State }) {
+    lend(k, lent, state)
+    const shot = await k.live(gaze)
+    return { value: shot, ...(shot ? { transfer: [shot.rgba.buffer as ArrayBuffer] } : {}) }
   },
   image: (k, { job }: { job?: string }) => ({ value: k.renderImage(job) }),
   async warmUp(k) {

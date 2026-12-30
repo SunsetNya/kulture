@@ -6,10 +6,11 @@
 import { type Vec3, m4, v3, hypot, hypot2 } from "../math/vec.ts"
 import { KultureError, suggest } from "../core/errors.ts"
 import { lazily } from "../core/lazy.ts"
+import { through } from "./through.ts"
 
 const std = lazily(import.meta.url)<typeof import("../script/std.ts")>("../script/std.ts")
 
-export const CLAY_SHAPES = ["sphere", "ellipsoid", "capsule", "box", "cylinder", "torus", "limb", "group"] as const
+export const CLAY_SHAPES = ["sphere", "ellipsoid", "capsule", "box", "cylinder", "torus", "limb", "skin", "group"] as const
 export const CLAY_MODES = ["add", "subtract", "intersect"] as const
 
 export type ClayPart = {
@@ -36,6 +37,8 @@ export type ClayPart = {
   facing?: Vec3 | Vec3[]
   square?: number | number[]
   ends?: number | [number, number]
+  /** skin: por dónde pasa la piel, [x, y, z] o [x, y, z, lo que puede apartarse], en metros; se mira desde `at`. */
+  points?: number[][]
   /** group: piezas que se funden entre ellas antes de juntarse con lo demás. */
   parts?: ClayPart[]
   /** Donde nace: cerca de ese punto se funde con otro radio. */
@@ -86,6 +89,7 @@ const PARAMS: Record<ClayPart["shape"], { required: string[]; optional: string[]
   cylinder: { required: ["from", "to", "radius"], optional: ["round"], example: { name: "cuello", shape: "cylinder", from: [0, 0, 1.55], to: [0, 0, 1.68], radius: 0.05 } },
   torus: { required: ["at", "radius", "tube"], optional: ["rotate"], example: { name: "aro", shape: "torus", at: [0, 0, 1.1], radius: 0.2, tube: 0.03 } },
   limb: { required: ["path", "radius"], optional: ["front", "back", "facing", "square", "ends"], example: { name: "pierna", shape: "limb", path: [[0.1, 0, 0.9], [0.1, -0.01, 0.5], [0.1, 0.01, 0.32], [0.1, 0, 0.08]], radius: [0.08, 0.05, 0.052, 0.034], front: [0.08, 0.055, 0.045, 0.035], back: [0.09, 0.05, 0.07, 0.035], facing: [0, -1, 0] } },
+  skin: { required: ["at", "points"], optional: [], example: { name: "cara", shape: "skin", at: [0, 0, 1.6], points: [[0, -0.09, 1.6], [0.07, 0, 1.6], [-0.07, 0, 1.6], [0, 0.1, 1.6], [0, 0, 1.72], [0, -0.02, 1.49], [0, -0.108, 1.57, 0.001]] } },
   group: { required: ["parts"], optional: [], example: { name: "dedo", shape: "group", blend: 0.001, joint: { at: [0, 0, 0], radius: 0.02, blend: 0.008 }, parts: [{ name: "falange", shape: "capsule", from: [0, 0, 0], to: [0.04, 0, 0], radius: 0.009 }] } },
 }
 
@@ -140,6 +144,12 @@ export function normalizePart(raw: unknown, path: string): ClayPart {
     if (!j || typeof j !== "object" || !isVec3(j.at) || !isPos(j.radius) || typeof j.blend !== "number" || !(j.blend >= 0)) throw new KultureError("bad_params", `"${path}.joint" es { at: [x, y, z], radius, blend }: a menos de \`radius\` de \`at\`, la pieza se funde con \`blend\`.`, { path: `${path}.joint`, received: p.joint, example: PARAMS.group.example })
   }
   if (shape === "limb") return limbPart(p, path)
+  if (shape === "skin") {
+    const pts = p.points, ok = (q: unknown): boolean => Array.isArray(q) && (q.length === 3 || (q.length === 4 && q[3] >= 0)) && q.every((n) => typeof n === "number" && Number.isFinite(n))
+    if (!Array.isArray(pts) || pts.length < 6 || pts.length > 1500) throw new KultureError("bad_params", `"${path}.points" es una lista de 6 a 1500 puntos [x, y, z] por los que pasa la piel, por todos los lados de \`at\`.`, { path: `${path}.points`, received: Array.isArray(pts) ? pts.length : pts, example: spec.example })
+    const odd = pts.findIndex((q) => !ok(q)), near = odd < 0 ? pts.findIndex((q: number[]) => v3.dist([q[0], q[1], q[2]], p.at as Vec3) < 1e-6) : -1
+    if (odd >= 0 || near >= 0) throw new KultureError("bad_params", odd >= 0 ? `"${path}.points[${odd}]" es [x, y, z], o [x, y, z, lo que puede apartarse la piel de él] (metros).` : `"${path}.points[${near}]" está en el mismo centro: desde ahí no mira a ninguna parte.`, { path: `${path}.points[${Math.max(odd, near)}]`, received: pts[Math.max(odd, near)] })
+  }
   if (shape === "group") {
     if (!Array.isArray(p.parts) || !p.parts.length) throw new KultureError("bad_params", `"${path}.parts" es la lista de piezas del grupo.`, { path: `${path}.parts`, example: spec.example })
     const parts = p.parts.map((q, i) => normalizePart(q, `${path}.parts[${i}]`))
@@ -470,6 +480,15 @@ function compileOne(part: ClayPart, k: number, axis: number | null = null): Comp
     }
   }
   const [cx, cy, cz] = part.at!
+  if (part.shape === "skin") {
+    const a = through(part.at!, part.points!)
+    return {
+      ...base, cx, cy, cz, bound: a.most,
+      // Lo que falta hasta la piel va por el rayo: de través es menos, según lo que se incline ahí
+      eval: (x, y, z) => { const dx = x - cx, dy = y - cy, dz = z - cz, d = hypot(dx, dy, dz); if (d < 1e-9) return -a.least; const X = dx / d, Y = dy / d, Z = dz / d, l = a.lean(X, Y, Z); return (d - a.far(X, Y, Z)) / Math.sqrt(1 + l * l) },
+      floor: (x, y, z) => { const dx = x - cx, dy = y - cy, dz = z - cz, d = hypot(dx, dy, dz); return d < 1e-9 ? -a.least : (d - a.far(dx / d, dy / d, dz / d)) / 3 }, low: (far) => far / 3,
+    }
+  }
   const R = rotation3(part.rotate)
   // Pasa un punto al espacio local de la pieza (deshace traslación y rotación)
   const local = R
@@ -538,6 +557,12 @@ function mirrored(part: ClayPart, axis: number): ClayPart | null {
     const even = front.every((f, i) => f === back[i]), round = even && part.square === undefined && front.every((f, i) => f === wide[i])
     if (part.path!.every(onPlane) && (round || faces.every(onPlane) || (even && faces.every((v) => v.every((x, i) => i === axis || Math.abs(x) < 1e-9))))) return null
     return { ...part, name, path: part.path!.map((v) => flip(v)!), ...(part.facing === undefined ? { start: flip(start) } : { facing: each ? faces.map((v) => flip(v)!) : flip(faces[0]) }), ...joint }
+  }
+  if (part.shape === "skin") {
+    // Cada punto con su reflejo ya puesto: es su propia pareja
+    const twin = (q: number[]): boolean => part.points!.some((o) => o.every((x, i) => Math.abs(x - (i === axis ? -q[i] : q[i])) < 1e-9))
+    if (onPlane(part.at) && part.points!.every(twin)) return null
+    return { ...part, name, at: flip(part.at), points: part.points!.map((q) => q.map((x, i) => (i === axis ? -x : x))), ...joint }
   }
   const tilted = part.rotate?.some((a, i) => i !== axis && Math.abs(a) > 1e-9) ?? false
   const across = part.from && part.to && v3.dist(flipped(part.from, axis), part.to) < 1e-9 && (part.radius2 === undefined || part.radius2 === part.radius)

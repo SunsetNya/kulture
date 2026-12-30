@@ -1,6 +1,7 @@
 // Lo que vuela a miles, pedido por lo que se ve: chispas, brasas, polvo, ceniza, nieve, lluvia, hojas. Se echan a volar al dar la orden, contra lo que hay
 // en la escena, y de cada una quedan sus vuelos; dónde está en cada instante sale de ellos (motes/motes.ts).
 
+import { Field, forcesFor } from "../core/force.ts"
 import { type Box, type Mat4, type Vec3, boxCenter, boxGrow, boxValid, emptyBox, m4, r3, rv, sig, v3 } from "../math/vec.ts"
 import { type Tx, defineOp, runOp } from "../core/ops.ts"
 import { S, normalizeColor } from "../core/schema.ts"
@@ -99,6 +100,7 @@ defineOp({
     const { probe, ids, floor } = solidsOf(tx, now, p.around, moves ? new Set(own.map((o) => o.id)) : new Set(), root ? sceneBox(now, own.map((o) => o.id)) : { min: [base[0] - size[0] / 2, base[1] - size[1] / 2, base[2]], max: [base[0] + size[0] / 2, base[1] + size[1] / 2, base[2] + size[2]] }, tips)
 
     const skin = root ? (path?.frames ?? [skinOf(now, own)]) : null, toward = p.toward ? unit(p.toward) : null, speed: number = p.speed ?? look.speed, open = ((p.spread ?? look.spread) * Math.PI) / 180
+    const forces = forcesFor(tx.state, root?.id ?? null, endless ? 0 : start, endless ? loop * p.slow : seconds * p.slow + life[1] * p.slow), field = forces && new Field(forces), push = new Float64Array(3), gale = new Float64Array(3)
     const air = airOf(law), motes = { ...law } as unknown as Motes, X = new Float64Array(6), Y = new Float64Array(6), bounce: number = p.bounce ?? look.bounce
     type Next = { t: number; at: Vec3; v: Vec3; life: number; size: number; kin: boolean }
     const fly = (total: number): { born: number[]; legs: number[]; landed: number; lived: number } => {
@@ -129,11 +131,28 @@ defineOp({
         legs.push(0, ...q.at, ...q.v, 0)
         flight(motes, air, i, legs, leg, q.t, 0, X)
         while (legAt + s < long - 1e-6) {
-          const ds = Math.min(look.step, long - legAt - s)
+          const ds = Math.min(field ? Math.min(look.step, NUDGE) : look.step, long - legAt - s)
           flight(motes, air, i, legs, leg, q.t + legAt, s + ds, Y)
           const dx = Y[0] - X[0], dy = Y[1] - X[1], dz = Y[2] - X[2], far = Math.hypot(dx, dy, dz)
           const hit = far > 1e-9 ? touch(probe, floor, X, [dx / far, dy / far, dz / far], far) : null
-          if (!hit) { X.set(Y); s += ds; continue }
+          if (!hit) {
+            X.set(Y); s += ds
+            // Con fuerzas en la escena, cada poco sale otra vez desde donde está con la velocidad que le dan
+            if (!field) continue
+            field.at((q.t + legAt + s) * p.slow)
+            push.fill(0); gale.fill(0)
+            if (field.pulls) field.pull(X[0], X[1], X[2], push)
+            if (field.airy) field.air(X[0], X[1], X[2], gale)
+            const slow = field.thicks ? Math.exp(-field.thick(X[0], X[1], X[2]) * ds) : 1, catches = 1 - Math.exp(-law.drag * ds)
+            const v = [0, 1, 2].map((e) => (X[3 + e] + push[e] * ds + gale[e] * catches) * slow)
+            if (Math.hypot(v[0] - X[3], v[1] - X[4], v[2] - X[5]) < 1e-4) continue
+            leg = legs.length / LEG
+            legAt += s
+            legs.push(legAt, X[0], X[1], X[2], v[0], v[1], v[2], 0)
+            s = 0
+            flight(motes, air, i, legs, leg, q.t + legAt, 0, X)
+            continue
+          }
           const at = s + (ds * hit.t) / far
           flight(motes, air, i, legs, leg, q.t + legAt, at, Y)
           const V: Vec3 = [Y[3], Y[4], Y[5]], n = v3.dot(hit.normal, [dx, dy, dz]) > 0 ? v3.scale(hit.normal, -1) : hit.normal, into = -v3.dot(V, n), on = v3.add(hit.point, v3.scale(n, r))
@@ -191,6 +210,8 @@ defineOp({
   },
 })
 
+/** Cada cuánto notan las fuerzas de la escena, en segundos. */
+const NUDGE = 1 / 15
 const NAMES: Record<string, string> = { sparks: "chispas", embers: "brasas", dust: "polvo en el aire", ash: "ceniza", snow: "nieve que cae", rain: "lluvia", leaves: "hojas que caen", petals: "pétalos", fireflies: "luciérnagas", confetti: "confeti", debris: "escombros" }
 const r6 = (v: number): number => Math.round(v * 1e6) / 1e6
 /** Lo que brilla se enfría aunque se quede en el suelo: no dura más que su vida. */

@@ -1,6 +1,7 @@
 // De la escena empaquetada (PackedScene, la misma que usa el trazador de JavaScript) a los búferes de la GPU.
 // Las posiciones de cada registro están descritas en src/gpu/wgsl/scene.wgsl, texture.wgsl y lights.wgsl.
 
+import { spends } from "../tex/reckon.ts"
 import { m4 } from "../math/vec.ts"
 import type { Placed } from "../render/bvh.ts"
 import { COPY_STRIDE, type PackedScene, finest } from "../render/types.ts"
@@ -14,6 +15,7 @@ import { makeEnv, BOXES } from "../render/env.ts"
 import { packRGB } from "../render/hdr.ts"
 import { LIGHT_STRIDE, lightCount } from "../render/lights.ts"
 import { GLOW_AT } from "../render/glow.ts"
+import { gazeOf, offOf, pixelAngle, strange } from "../render/lens.ts"
 import { FOG_SIZE, MED, MEDIUM } from "../render/haze.ts"
 import { KultureError } from "../core/errors.ts"
 import type { Lamps } from "./waves.ts"
@@ -83,7 +85,7 @@ export type PhotoSlice = { data: PhotoData; first: number; at: number; words: Ui
 
 const OP: Record<string, number> = {
   const: 0, noise: 1, cellsRandom: 2, cellsBorder: 3, cellsFill: 4, stripes: 5, rings: 6, checker: 7, dots: 8, bricks: 9, gradient: 10,
-  edges: 11, facing: 12, faces: 13, bricksRandom: 14, weave: 15, joint: 16, image: 17, spot: 18, edgesAt: 19, and: 32, or: 33, not: 34, breakup: 35, smooth: 36, power: 37, fade: 38, gate: 39, cellsDots: 20, mark: 21,
+  edges: 11, facing: 12, faces: 13, bricksRandom: 14, weave: 15, joint: 16, image: 17, spot: 18, edgesAt: 19, and: 32, or: 33, not: 34, breakup: 35, smooth: 36, power: 37, fade: 38, gate: 39, cellsDots: 20, mark: 21, place: 22, take: 23, deed: 40, keep: 41, unit: 42, stash: 43,
 }
 
 /** Una máscara de cantos o de huecos. */
@@ -153,6 +155,7 @@ function textureWriter(w: Words, slices: Map<PhotoData, PhotoSlice>, keep: Keep 
     else if (n.op === "faces") bits(n.mask)
     else if (n.op === "mark") ever(n.at, () => w.ints(n.at))
     else if (n.op === "and" || n.op === "or") n.items.forEach(prepare)
+    else if (n.op === "reckon") n.fields.forEach(prepare)
     else if (n.op === "not" || n.op === "smooth" || n.op === "power" || n.op === "fade") prepare(n.a)
     else if (n.op === "breakup") {
       table(n.table)
@@ -166,7 +169,7 @@ function textureWriter(w: Words, slices: Map<PhotoData, PhotoSlice>, keep: Keep 
     return at + 1
   }
   /** Escribe una máscara en notación postfija. Devuelve los huecos de pila que necesita. */
-  const mask = (n: FieldNode): number => {
+  const mask = (n: FieldNode, slot = 0): number => {
     switch (n.op) {
       case "const": {
         const a = op("const", 1)
@@ -299,7 +302,7 @@ function textureWriter(w: Words, slices: Map<PhotoData, PhotoSlice>, keep: Keep 
         // Un producto que ya vale 0 no necesita el resto: tras cada elemento, un salto hasta el final
         const gates: number[] = []
         n.items.forEach((item, i) => {
-          const m = mask(item)
+          const m = mask(item, slot)
           need = Math.max(need, i ? m + 1 : m)
           if (i) {
             const a = op(n.op, 1)
@@ -314,32 +317,47 @@ function textureWriter(w: Words, slices: Map<PhotoData, PhotoSlice>, keep: Keep 
         }
         return need
       }
+      case "reckon": {
+        // Una cuenta dentro de otra guarda lo suyo detrás de lo de la de fuera
+        let sp = 0, need = 1
+        for (const s of n.steps) {
+          if ("deed" in s) { w.u[op("deed", 1)] = s.deed; sp -= spends(s.deed) - 1; continue }
+          if ("keep" in s) { w.u[op("keep", 1)] = slot + s.keep; continue }
+          if ("stash" in s) { w.u[op("stash", 1)] = slot + s.stash; sp--; continue }
+          if ("put" in s) { const a = op("const", 1); w.f[a] = s.put } else if ("at" in s) w.u[op("place", 1)] = s.at
+          else if ("take" in s) w.u[op("take", 1)] = slot + s.take
+          else need = Math.max(need, sp + mask(n.fields[s.field], slot + n.slots))
+          need = Math.max(need, ++sp)
+        }
+        op("unit", 0)
+        return need
+      }
       case "not": {
-        const m = mask(n.a)
+        const m = mask(n.a, slot)
         op("not", 0)
         return m
       }
       case "breakup": {
-        const m = mask(n.a)
+        const m = mask(n.a, slot)
         const a = op("breakup", 3)
         w.f.set([n.inv, n.amount], a)
         w.u[a + 2] = table(n.table)
         return m
       }
       case "smooth": {
-        const m = mask(n.a)
+        const m = mask(n.a, slot)
         const a = op("smooth", 2)
         w.f.set([n.lo, n.hi], a)
         return m
       }
       case "power": {
-        const m = mask(n.a)
+        const m = mask(n.a, slot)
         const a = op("power", 1)
         w.f[a] = n.e
         return m
       }
       case "fade": {
-        const m = mask(n.a)
+        const m = mask(n.a, slot)
         const a = op("fade", 1)
         w.f[a] = n.mean
         return m
@@ -822,7 +840,9 @@ export function encodeScene(scene: PackedScene, ground: Ground | RayGround = new
   }) : 0
   const airAt = scene.aerial ? w.reals(scene.aerial) : 0
   const driftAt = scene.drift ? w.reals(scene.drift) : 0
-  const envAt = w.reserve(26)
+  const night = scene.envMap?.night ? w.reals(scene.envMap.night) : 0
+  const envAt = w.reserve(27)
+  w.u[envAt + 26] = night
   w.f.set(env.aux.subarray(0, 3), envAt)
   w.u[envAt + 3] = env.aux[3]
   w.f.set(env.aux.subarray(4, 13), envAt + 4)
@@ -890,17 +910,18 @@ export function encodeScene(scene: PackedScene, ground: Ground | RayGround = new
 
   const texels = scene.camera.texels ? w.reals(scene.camera.texels) : 0
 
-  const uniforms = new ArrayBuffer(240)
+  const uniforms = new ArrayBuffer(272)
   const f = new Float32Array(uniforms), u = new Uint32Array(uniforms)
   const c = scene.camera
   f.set([...c.eye, c.tanX, ...c.right, c.tanY, ...c.up, Number.isFinite(scene.clamp) ? scene.clamp : 1e30, ...c.forward, scene.env.strength > 0 ? env.power * 0.35 + 1e-6 : 0])
   if (scene.floor) f.set([...(scene.floor.sky ?? scene.floor.color), scene.floor.z], 16)
-  u.set([scene.width, scene.height, nLights, (scene.floor ? (scene.floor.sky ? 9 : 1) : 0) | (c.lensR > 0 || c.round || scene.motion?.camera ? 2 : 0) | (c.round ? 1024 : 0) | (c.texels ? 2048 : 0) | (c.ortho ? 4 : 0) | (scene.caustics ? 16 : 0) | (reel ? 32 : 0) | (scene.floor || scene.catches ? 64 : 0) | (scene.sheer ? 128 : 0) | (scene.floor?.elsewhere ? 256 : 0) | (scene.parts?.light === false ? 0 : 512), root, objs, lights, envAt, ggx, perm, Math.imul(scene.seed, 0x9e3779b1) >>> 0], 20)
-  f[31] = c.ortho || c.texels ? 0 : c.round ? (2 * Math.PI * c.tanX) / scene.width : (2 * c.tanX) / scene.width
+  u.set([scene.width, scene.height, nLights, (scene.floor ? (scene.floor.sky ? 9 : 1) : 0) | (strange(c) || scene.motion?.camera ? 2 : 0) | (c.round ? 1024 : 0) | (c.fish ? 4096 : 0) | (c.texels ? 2048 : 0) | (c.ortho ? 4 : 0) | (scene.caustics ? 16 : 0) | (reel ? 32 : 0) | (scene.floor || scene.catches ? 64 : 0) | (scene.sheer ? 128 : 0) | (scene.floor?.elsewhere ? 256 : 0) | (scene.parts?.light === false ? 0 : 512), root, objs, lights, envAt, ggx, perm, Math.imul(scene.seed, 0x9e3779b1) >>> 0], 20)
+  f[31] = c.ortho || c.texels ? 0 : pixelAngle(c, scene.width)
   f.set([c.lensR, c.focusD, c.blades], 32)
   u[35] = 24
   u[36] = copies
-  f.set([c.crop?.x ?? 0, c.crop?.y ?? 0], 48)
+  f.set(offOf(c), 48)
+  f.set(gazeOf(c), 60)
   if (c.bend) f.set(c.bend, 52)
   if (scene.parts) (f[54] = scene.parts.around), (u[55] = mats)
   if (scene.groups) (f[54] = -scene.groups.count), (u[55] = mats)

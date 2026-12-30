@@ -4,6 +4,7 @@ import { $, batched, bus, called, clock, count, dec, dims, esc, icon, matches, n
 import { agents, badge, holder, isAgent, shapeName, who, worked } from "./identity.js"
 import { chosenSize, hover, select, selection } from "./marks.js"
 import { materials, objects, ownBox } from "./model.js"
+import { OTHER } from "./place.js"
 import { session, showStep } from "./session.js"
 import { cell, sceneBox, workedOn } from "./stage.js"
 import { lang, say, tell } from "./words.js"
@@ -79,7 +80,7 @@ const drawCard = batched(() => {
   if (!objects.size) return void (card.innerHTML = "")
   if (!e) {
     const { min, max } = sceneBox
-    card.innerHTML = !sceneBox.isEmpty() ? `<p>${dims([max.x - min.x, max.y - min.y, max.z - min.z])}</p><p class="soft">${tell`Elige una pieza para ver su ficha. Cada cuadro del suelo mide ${dims([cell])}.`}</p>` : ""
+    card.innerHTML = !sceneBox.isEmpty() ? `<p>${dims([max.x - min.x, max.y - min.y, max.z - min.z])}</p><p class="soft">${tell`Cada cuadro del suelo, ${dims([cell])}`}</p>` : ""
     return
   }
   const { rec } = e, a = who(rec.by), size = chosenSize(), mats = names(rec), inside = [...objects.values()].filter((x) => x.rec.parent === rec.id).length
@@ -147,10 +148,10 @@ const drawAgents = batched(() => {
   // Las que están conectadas, aunque aún no hayan tocado nada
   const list = [...agents.values()].filter((a) => a.here || a.current || a.holds.length)
   // Con una escena delante no sale la bienvenida: el modo de conectar una IA va donde irían ellas
-  if (!list.length && session.loaded && session.online) return rewrite($("agents"), `<li><button type="button" class="agent glass is-join" data-join title="${say("Copiar para pegárselo a tu IA")}">${icon("copies")}<span class="agent__who"><b>${say("Conecta tu IA")}</b><span role="status">${say("Copiar la frase")}</span></span></button></li>`)
+  if (!list.length && session.loaded && session.online && !OTHER) return rewrite($("agents"), `<li><button type="button" class="agent glass is-join" data-join title="${say("Copiar para pegárselo a tu IA")}">${icon("copies")}<span class="agent__who"><b>${say("Conecta tu IA")}</b><span role="status">${say("Copiar la frase")}</span></span></button></li>`)
   rewrite($("agents"), list.sort((a, b) => b.ops - a.ops).slice(0, 5).map((a) =>
     `<li><button type="button" class="agent glass${a.current ? " is-busy" : ""}" style="--c:${a.color}" data-agent="${esc(a.name)}" title="${tell`Ir a donde trabaja ${esc(a.name)}`}">${badge(a.shape, "agent__shape")}` +
-    `<span class="agent__who"><b>${esc(a.name)}</b><span>${esc(a.current ? say(a.current) : a.holds.length ? tell`Reserva ${a.holds.join(", ")}` : say("Conectada"))}</span></span>` +
+    `<span class="agent__who"><b>${esc(a.name)}</b><span>${esc(a.current ? say(a.current) : a.holds.length ? tell`Reserva ${a.holds.join(", ")}` : say(session.online ? "Conectada" : "En pausa"))}</span></span>` +
     `<span class="agent__ops" aria-label="${count(a.ops, "operación", "operaciones")}, ${tell`figura: ${shapeName(a.shape)}`}">${a.ops || a.pulse.length ? pulse(a) : ""}${a.ops ? num(a.ops) : ""}</span></button></li>`,
   ).join("") + (list.length > 5 ? `<li class="more">${tell`y ${list.length - 5} más`}</li>` : ""))
 })
@@ -168,6 +169,7 @@ setInterval(drawAgents, 30e3)
 // ------------------------------------------------------------------ actividad
 const MAX = 250, running = new Map() // IA → fila de lo que está haciendo ahora
 const feed = $("feed")
+new MutationObserver(() => bus.emit("content", { panel: "activity", some: !!feed.children.length })).observe(feed, { childList: true })
 function add(cls, html, data = {}) {
   feed.querySelector(".nothing")?.remove()
   const li = document.createElement("li")
@@ -184,8 +186,8 @@ let atEnd = true
 const toEnd = () => atEnd && (feed.scrollTop = feed.scrollHeight)
 feed.addEventListener("scroll", () => (atEnd = feed.scrollTop + feed.clientHeight >= feed.scrollHeight - 30), { passive: true })
 new ResizeObserver(toEnd).observe(feed)
-const line = (a, title, detail, time, tag = "div") =>
-  `<${tag} class="event__in"${tag === "button" ? ' type="button"' : ""} style="--c:${a.color}" title="${esc([a.name, title, detail].filter(Boolean).join(": "))}">` +
+const line = (a, title, detail, time, tag = "div", more = detail) =>
+  `<${tag} class="event__in"${tag === "button" ? ' type="button"' : ""} style="--c:${a.color}" title="${esc([a.name, title, more].filter(Boolean).join(": "))}">` +
   `<time>${clock(time)}</time>${badge(a.shape)}<span class="event__text">${isAgent(a.name) ? `<span class="sr">${esc(a.name)}: </span>` : ""}<b>${esc(title)}</b>${detail ? ` ${esc(detail)}` : ""}</span></${tag}>`
 function pieces(ids, n = ids.length) {
   const names = ids.slice(0, 2).map((id) => (objects.has(id) ? called(objects.get(id).rec) : id))
@@ -206,14 +208,21 @@ function note(e) {
   } else if (e.type === "error") {
     running.get(a.name)?.remove()
     running.delete(a.name)
-    add("event--error", line(a, say("No ha salido:"), e.message, time))
+    // Lo corrige ella: basta con que conste, una vez por racha. El porqué, al pasar por encima
+    const before = feed.lastElementChild
+    if (before?.matches(".event--error") && before.dataset.by === a.name) before.remove()
+    add("event--error", line(a, say("No ha salido"), "", time, "div", e.message), { by: a.name })
   } else if (e.type === "look") add("event--note", line(a, say("Mira cómo va"), e.what ?? "", time))
-  else if (e.type === "history" || e.type === "file") add("event--note", line(a, say(String(e.label).replace(/ ([A-Z]:)?[\\/][^ ]*[\\/]([^\\/ ]+)$/, " $2")), "", time))
-  else if (e.type === "render" && e.status === "running" && !e.samples) add("event--note", line(a, say(e.video ? "Empieza a rodar un vídeo" : "Lanza un render"), "", time))
+  else if (e.type === "history" || e.type === "file") {
+    // Lanzarlo y guardarlo es lo mismo contado dos veces: queda lo segundo
+    if (e.kind === "render") [...feed.querySelectorAll("[data-waits]")].findLast((li) => li.dataset.by === a.name)?.remove()
+    add("event--note", line(a, say(String(e.label).replace(/ ([A-Z]:)?[\\/][^ ]*[\\/]([^\\/ ]+)$/, " $2")), "", time))
+  }
+  else if (e.type === "render" && e.status === "running" && !e.samples) add("event--note", line(a, say(e.video ? "Empieza a rodar un vídeo" : "Lanza un render"), "", time), { by: a.name, waits: 1 })
 }
 for (const type of ["op", "commit", "error", "look", "history", "file", "render"]) bus.on(type, note)
 bus.on("past", (list) => {
-  feed.innerHTML = `<li class="nothing">${say("Aquí irá saliendo lo que hagan las IAs.")}</li>`
+  feed.innerHTML = ""
   running.clear()
   for (const e of list) {
     worked(who(e.agent), e.type === "commit" ? e.ops : 1, e.time)

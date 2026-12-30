@@ -48,14 +48,15 @@ function cornersBack(mesh: PolyMesh, tri: TriBuffers): Int32Array {
 function evenly(mesh: PolyMesh, smooth: number): { own: Int32Array; vertex: Uint32Array; D: Float32Array; nu: number } | null {
   const { FO, FV, nf, nv } = mesh
   if (!(smooth > 0.5) || mesh.soft || nf < 5000) return null
-  const FN = mesh.faceNormals(), W = mesh.faceAreas(), S = new Float64Array(nv * 3), D = new Float32Array(nv * 3), near = Math.sqrt(Math.max(0, (1 + smoothLimit(smooth)) / 2)) + 1e-6
+  const FN = mesh.faceNormals(), W = mesh.faceAreas(), S = new Float64Array(nv * 3), most = new Float32Array(nv), D = new Float32Array(nv * 3), near = Math.sqrt(Math.max(0, (1 + smoothLimit(smooth)) / 2)) + 1e-6
   for (let f = 0; f < nf; f++) {
     const w = W[f], x = FN[f * 3] * w, y = FN[f * 3 + 1] * w, z = FN[f * 3 + 2] * w
-    for (let k = FO[f], e = FO[f + 1]; k < e; k++) { const o = FV[k] * 3; S[o] += x; S[o + 1] += y; S[o + 2] += z }
+    for (let k = FO[f], e = FO[f + 1]; k < e; k++) { const o = FV[k] * 3; S[o] += x; S[o + 1] += y; S[o + 2] += z; if (w > most[FV[k]]) most[FV[k]] = w }
   }
   for (let o = 0; o < S.length; o += 3) {
     const x = S[o], y = S[o + 1], z = S[o + 2], l = Math.sqrt(x * x + y * y + z * z)
-    if (!(l > 1e-12)) return null
+    // Una cara plana que domina a las de alrededor pesa de otra manera (flatPull)
+    if (!(l > 1e-12) || most[o / 3] > 0.62 * l) return null
     D[o] = x / l
     D[o + 1] = y / l
     D[o + 2] = z / l

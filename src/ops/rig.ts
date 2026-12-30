@@ -211,12 +211,12 @@ function leftOut(rig: RigDef, only: readonly string[]): string[] {
   return rig.bones.map((b) => `${keep.has(b.name) ? "+" : "="}${b.name}`)
 }
 
-function bindMesh(tx: Tx, meshId: string, rigObj: RigObj, mode: "auto" | "rigid", bone?: string, parent = true, smooth?: number, without?: readonly string[], picked = false) {
+function bindMesh(tx: Tx, meshId: string, rigObj: RigObj, mode: "auto" | "rigid", bone?: string, parent = true, smooth?: number, without?: readonly string[], picked = false, full = true) {
   const m = tx.meshObj(meshId)
   if (bone !== undefined) boneIndex(rigObj.rig, bone, "bone")
   if (parent && m.parent !== rigObj.id) reparent(tx, m.id, rigObj.id)
   // Con los huesos ya elegidos no hay nada de qué avisar: en un guion, los pesos y su recuento esperan a que alguien los mire
-  const waits = picked && mode === "auto" && !!tx.ahead, skin = computeSkin(tx.state, tx.obj(m.id), tx.obj(rigObj.id), mode, bone, smooth, without, waits)
+  const waits = picked && mode === "auto" && !!tx.ahead, skin = computeSkin(tx.state, tx.obj(m.id), tx.obj(rigObj.id), mode, bone, smooth, without, waits, full)
   const n = tx.update(m.id, { skin }), about = { id: n.id, mode, verts: skin.n, ...(skin.bone ? { bone: skin.bone } : {}) }, { bones } = rigObj.rig
   if (waits) return { ...about, get influence() { return principal(skin, bones).influence } }
   const { counts, influence } = principal(skin, bones)
@@ -446,6 +446,7 @@ defineOp({
     without: S.words("auto: huesos que no tiran de esta malla, ni lo que cuelga de ellos: { target: 'cabeza', without: ['coleta'] }, para que el cráneo no siga a la coleta. Con `like`, lo que llevaran esos huesos pasa al que los sujeta: { target: 'chaleco', like: 'cuerpo', without: ['brazo.l', 'brazo.r'] }, y la prenda no se va detrás del brazo.", { optional: true }),
     only: S.words("auto: solo tiran estos huesos y lo que cuelga de ellos: { target: 'capa', only: ['capa'] }.", { optional: true }),
     like: S.ref("Otra malla ya vinculada de la que copia los pesos, punto por punto: la ropa ceñida sigue a la piel de debajo sin atravesarla. Con mode: 'rigid' va toda de una pieza con el punto que tenga más cerca: un broche, una hebilla, un botón.", { optional: true }),
+    volume: S.bool("auto: codos, rodillas y muñecas se doblan y giran sin hundirse. false: la mezcla sencilla de huesos, igual que la hará un juego con el GLB.", { default: true }),
     smooth: S.int("auto: pasadas de suavizado de los pesos sobre la malla (más = articulaciones más blandas).", { default: 2, min: 0, max: 20 }),
   },
   examples: [{ target: "cuerpo", rig: "esqueleto" }, { target: "espada", rig: "esqueleto", bone: "mano.r" }, { target: "cara", rig: "esqueleto", without: ["coleta"] }, { target: ["camisa", "chaleco"], rig: "esqueleto", like: "cuerpo" }, { target: "broche", rig: "esqueleto", like: "cuerpo", mode: "rigid" }],
@@ -474,7 +475,7 @@ defineOp({
     for (const b of (p.only ?? []) as string[]) boneIndex(rigObj.rig, b, "only")
     if (p.only?.length && (mode === "rigid" || p.without?.length)) throw new KultureError("bad_params", "`only` es de los pesos automáticos y no va con `without`.", { path: "only" })
     const without = p.only?.length ? leftOut(rigObj.rig, p.only) : p.without
-    const out = (p.target as string[]).map((id) => bindMesh(tx, id, rigObject(tx, rigObj.id), mode, p.bone, p.parent, p.smooth, without, !!p.only?.length))
+    const out = (p.target as string[]).map((id) => bindMesh(tx, id, rigObject(tx, rigObj.id), mode, p.bone, p.parent, p.smooth, without, !!p.only?.length, p.volume))
     tx.focus(out[0].id)
     leftBehind(tx, rigObj.id, out.map((o) => o.id))
     return readLater({ rig: rigObj.id, bound: out })
@@ -534,7 +535,7 @@ defineOp({
     }
     let whole = 0
     if (p.pieces) { const r = kit.wholePieces(m, now, share); now = r.weights; whole = r.pieces }
-    tx.update(o.id, { skin: ownWeights(o, rigObj, now, o.skin.bind as Mat4) })
+    tx.update(o.id, { skin: ownWeights(o, rigObj, now, o.skin.bind as Mat4, o.skin) })
     tx.focus(o.id)
     // De quién es ahora la malla, de más a menos
     const sum = new Float64Array(bones.length)

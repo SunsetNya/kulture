@@ -3,12 +3,12 @@
 import { type Mat4, m4, v3 } from "../math/vec.ts"
 import { type TriBuffers, trianglesOf } from "../mesh/mesh.ts"
 import type { Tree } from "./bvh.ts"
-import { type Obj, isMorphed, neutralMesh, restTriangles, restMesh, tiltOf } from "../core/doc.ts"
+import { type Obj, flexed, isMorphed, neutralMesh, restTriangles, restMesh, tiltOf } from "../core/doc.ts"
 import { NO_BONE, type Slopes, readTilt } from "../rig/slopes.ts"
 
 type Prep = { nu: number; pos: Float32Array; nor: Float32Array; idx: Uint16Array; w: Float32Array; corner: Uint32Array; nt: number; slopes: Slopes | null }
 const preps = new WeakMap<TriBuffers, { w: Float32Array | null; idx: Uint16Array | null; tree: Tree; prep: Prep }[]>()
-export const skinOf = (o: Obj) => (o.skin && o.skin.n === restMesh(o).nv ? o.skin : null)
+export const skinOf = (o: Obj) => (o.skin && o.skin.n === restMesh(o).nv ? flexed(o)! : null)
 
 /** Los triángulos sin gesto de una malla que lo lleva, si son los mismos con los vértices en otro sitio. Dicen cuántos hay y de qué vértice sale cada esquina sin tener que hacer los otros. */
 export function plainTriangles(o: Obj): TriBuffers {

@@ -39,7 +39,7 @@ Se lo pides a Claude, Codex o Cursor. La IA modela, anima y renderiza, y tú lo 
 
 ![Emma, un personaje realista visto de frente, de lado y de espaldas, con la cara, las manos y la chaqueta de cerca](docs/img/emma.webp)
 
-<div align="center"><sub>La ha modelado una IA desde cero, de la piel a las cremalleras. Está hecha con la versión en desarrollo: el pelo y la piel nuevos llegan en una versión posterior.</sub></div>
+<div align="center"><sub>La ha modelado una IA desde cero, de la piel a las cremalleras. El pelo y la piel con que está hecha ya vienen en esta versión.</sub></div>
 
 ## 🎯 Para qué sirve
 
@@ -50,12 +50,13 @@ Los programas de 3D están pensados para manos y ratón, así que una IA que los
 | Función | Qué te da |
 |---|---|
 | 🤖 **Tu IA lo encuentra por su nombre** | Di «hazlo en Kulture». El instalador se lo presenta a tus programas de IA: ni puertos, ni direcciones, ni tenerlo abierto |
-| 🧱 **Modelado** | 193 operaciones: sólidos, biseles, booleanas, arcilla, escultura, curvas, modificadores vivos y componentes con parámetros |
+| 🧱 **Modelado** | 207 operaciones: sólidos, biseles, booleanas, arcilla, escultura, curvas, modificadores vivos y componentes con parámetros |
 | 📐 **Copia de una foto midiendo** | Averigua desde dónde se hizo y le dice a la IA, en centímetros, qué falta y qué mover |
-| 🧍 **Personajes** | Esqueletos, pesos, caras, manos, ropa y pelo. Andan, suben escaleras, cogen cosas y hablan |
-| 🌊 **Física** | Cosas que caen, se rompen, cuelgan o se vierten, y telas, líquidos, humo, fuego y partículas |
+| 🧍 **Personajes** | Esqueletos, pesos, caras, manos, ropa y pelo que se mueve. Andan, corren, suben escaleras, cogen cosas y hablan. Los animales galopan, y de uno salen cuarenta |
+| 🌊 **Física** | Cosas que caen, se rompen, cuelgan o se vierten, y telas, líquidos, mar, humo, fuego, viento y partículas. La nieve guarda las huellas |
 | 💡 **Imagen final** | Un trazador de caminos en tu tarjeta gráfica, con materiales por capas y limpieza de ruido con IA |
-| 🎬 **Vídeo con sonido** | Pide un clip o una vuelta alrededor y sale un MP4, con efectos y voces casadas con los labios |
+| 🎬 **Vídeo con sonido** | Pide un clip o una vuelta alrededor y sale un MP4, con efectos y voces casadas con los labios. También monta planos, hace cámara lenta y mete objetos 3D en un vídeo tuyo |
+| 🔁 **Se entiende con Blender** | Abre archivos `.blend` con sus materiales, luces, esqueletos y animaciones, y pasa humo y nubes en OpenVDB en los dos sentidos |
 | 🎮 **Listo para tu motor** | Exporta GLB, FBX, USDZ, OBJ, STL, 3MF y PLY para Blender, Unity, Unreal y Roblox |
 | 👥 **Varias IAs a la vez** | Cada una con su color, reservando lo que lleva entre manos y deshaciendo solo sus pasos |
 | 🌐 **En tu idioma** | Español o inglés, el que tenga tu ordenador. También se puede elegir |

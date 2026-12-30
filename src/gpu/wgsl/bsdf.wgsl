@@ -32,6 +32,8 @@ struct Bsdf {
   film: f32, filmIor: f32,
   // Lo que hay de reflejo sin color
   kPlain: f32,
+  // Una hebra de pelo: lo rugosa que es a lo ancho (0, no lo es), y por dónde de su ancho entra la luz (−1 a 1)
+  strand: f32, off: f32,
 }
 struct Scatter { wi: vec3f, pdf: f32, weight: vec3f, flags: u32, ok: bool }
 
@@ -267,6 +269,122 @@ fn prepareBsdf(s: Surf, cosO: f32) -> Bsdf {
   b.rough = s.rough;
   return b;
 }
+// ------------------------------------------------------------------ una hebra de pelo (Chiang y otros, 2016; Marschner y otros, 2003)
+// Un cilindro de queratina con escamas inclinadas: la luz rebota en él (R, sin color), lo atraviesa (TT) o rebota dentro y vuelve (TRT), y lo que queda. El eje
+// y del marco es la hebra. Gemelo de src/render/strand.ts, que explica las cuentas.
+
+/// Lo que se inclinan las escamas: 2,5°. Seno y coseno de una, dos y cuatro veces
+const TILT_S = vec3f(0.04361939, 0.08715574, 0.17364818);
+const TILT_C = vec3f(0.99904822, 0.99619470, 0.98480775);
+
+fn besselLog(x: f32) -> f32 {
+  if (x > 12.0) { return x + 0.5 * (-log(2.0 * PI) - log(x) + 1.0 / (8.0 * x)); }
+  let q = x * x * 0.25;
+  var t = 1.0;
+  var s = 1.0;
+  for (var i = 1; i < 16; i++) { t *= q / f32(i * i); s += t; }
+  return log(s);
+}
+/// Hacia dónde sale a lo largo de la hebra
+fn strandM(cI: f32, cO: f32, sI: f32, sO: f32, v: f32) -> f32 {
+  let a = besselLog(cI * cO / v) - sI * sO / v;
+  if (v <= 0.1) { return exp(a - 1.0 / v + 0.6931 + log(1.0 / (2.0 * v))); }
+  return exp(a) / (sinh(1.0 / v) * 2.0 * v);
+}
+fn logisticCdf(x: f32, s: f32) -> f32 { return 1.0 / (1.0 + exp(-x / s)); }
+/// Hacia dónde sale alrededor de ella
+fn strandN(dphi: f32, s: f32) -> f32 {
+  let x = abs(dphi - 2.0 * PI * round(dphi / (2.0 * PI)));
+  let e = exp(-x / s);
+  return e / (s * (1.0 + e) * (1.0 + e)) / (logisticCdf(PI, s) - logisticCdf(-PI, s));
+}
+/// Lo que vale para una mirada: cuánto lleva cada camino y con qué anchura
+struct Strand { a0: f32, a1: vec3f, a2: vec3f, a3: vec3f, p: vec4f, v: vec3f, s: f32, sO: f32, cO: f32, phiO: f32, turn: vec3f }
+fn strandOf(b: Bsdf, wo: vec3f) -> Strand {
+  var q: Strand;
+  let bm = max(b.rough, 0.05);
+  let bn = max(b.strand, 0.05);
+  let vm = 0.726 * bm + 0.812 * bm * bm + 3.7 * pow(bm, 20.0);
+  let v0 = max(vm * vm, 1e-4);
+  q.v = vec3f(v0, 0.25 * v0, 4.0 * v0);
+  q.s = 0.626657069 * (0.265 * bn + 1.194 * bn * bn + 5.372 * pow(bn, 22.0));
+  q.sO = clamp(wo.y, -0.99999, 0.99999);
+  q.cO = sqrt(1.0 - q.sO * q.sO);
+  q.phiO = atan2(wo.z, wo.x);
+  let h = b.off;
+  let eta = b.ior;
+  let cT = sqrt(1.0 - q.sO * q.sO / (eta * eta));
+  let etap = sqrt(eta * eta - q.sO * q.sO) / q.cO;
+  let sg = h / etap;
+  let cg = sqrt(max(0.0, 1.0 - sg * sg));
+  let gO = asin(h);
+  let gT = asin(clamp(sg, -1.0, 1.0));
+  q.turn = vec3f(-2.0 * gO, 2.0 * gT - 2.0 * gO + PI, 4.0 * gT - 2.0 * gO + 2.0 * PI);
+  // El color pedido es el de una melena entera: de él sale lo que absorbe cada hebra
+  let bn2 = bn * bn;
+  let k = log(clamp(b.tint, vec3f(1e-3), vec3f(0.98))) / (5.969 - 0.215 * bn + 2.532 * bn2 - 10.73 * bn2 * bn + 5.574 * bn2 * bn2 + 0.245 * bn2 * bn2 * bn);
+  let T = exp(-k * k * (2.0 * cg / cT));
+  let f = fresnel(clamp(q.cO * sqrt(max(0.0, 1.0 - h * h)), 0.0, 1.0), eta);
+  q.a0 = f;
+  q.a1 = (1.0 - f) * (1.0 - f) * T;
+  q.a2 = q.a1 * T * f;
+  q.a3 = q.a2 * f * T / (1.0 - T * f);
+  let w = vec4f(f, lum(q.a1), lum(q.a2), lum(q.a3));
+  q.p = w / (w.x + w.y + w.z + w.w);
+  return q;
+}
+/// El seno y el coseno con los que sale cada camino, por la inclinación de las escamas
+fn strandTilt(q: Strand, i: u32) -> vec2f {
+  if (i == 0u) { return vec2f(q.sO * TILT_C.y - q.cO * TILT_S.y, abs(q.cO * TILT_C.y + q.sO * TILT_S.y)); }
+  if (i == 1u) { return vec2f(q.sO * TILT_C.x + q.cO * TILT_S.x, abs(q.cO * TILT_C.x - q.sO * TILT_S.x)); }
+  if (i == 2u) { return vec2f(q.sO * TILT_C.z + q.cO * TILT_S.z, abs(q.cO * TILT_C.z - q.sO * TILT_S.z)); }
+  return vec2f(q.sO, q.cO);
+}
+/// La mirada de ahora: se prepara una vez por golpe, y se pregunta por cada luz
+var<private> LOCK: Strand;
+fn evalStrand(q: Strand, wi: vec3f) -> vec4f {
+  let sI = clamp(wi.y, -0.99999, 0.99999);
+  let cI = sqrt(1.0 - sI * sI);
+  let phi = atan2(wi.z, wi.x) - q.phiO;
+  let t0 = strandTilt(q, 0u);
+  let t1 = strandTilt(q, 1u);
+  let t2 = strandTilt(q, 2u);
+  let l0 = strandM(cI, t0.y, sI, t0.x, q.v.x) * strandN(phi - q.turn.x, q.s);
+  let l1 = strandM(cI, t1.y, sI, t1.x, q.v.y) * strandN(phi - q.turn.y, q.s);
+  let l2 = strandM(cI, t2.y, sI, t2.x, q.v.z) * strandN(phi - q.turn.z, q.s);
+  let l3 = strandM(cI, q.cO, sI, q.sO, q.v.z) / (2.0 * PI);
+  return vec4f(l0 * q.a0 + l1 * q.a1 + l2 * q.a2 + l3 * q.a3, dot(q.p, vec4f(l0, l1, l2, l3)));
+}
+fn sampleStrand(q: Strand, u: vec2f, u3in: f32) -> Scatter {
+  var r: Scatter;
+  // Por qué camino, y lo que sobra de esa suerte, para el giro
+  var i = 0u;
+  var u3 = min(u3in, 0.9999999);
+  while (i < 3u && u3 >= q.p[i]) { u3 -= q.p[i]; i++; }
+  u3 = clamp(u3 / max(q.p[i], 1e-9), 1e-6, 0.999999);
+  let t = strandTilt(q, i);
+  let v = select(q.v[min(i, 2u)], q.v.z, i == 3u);
+  let c = 1.0 + v * log(max(u.x, 1e-5) + (1.0 - max(u.x, 1e-5)) * exp(-2.0 / v));
+  let sI = clamp(-c * t.x + sqrt(max(0.0, 1.0 - c * c)) * cos(2.0 * PI * u.y) * t.y, -0.99999, 0.99999);
+  let cI = sqrt(1.0 - sI * sI);
+  var phi = 2.0 * PI * u3;
+  if (i < 3u) {
+    let lo = logisticCdf(-PI, q.s);
+    let x = -q.s * log(1.0 / (u3 * (logisticCdf(PI, q.s) - lo) + lo) - 1.0);
+    phi = q.turn[i] + clamp(x, -PI, PI);
+  }
+  let a = q.phiO + phi;
+  r.wi = vec3f(cI * cos(a), sI, cI * sin(a));
+  if (!(abs(r.wi.z) > 1e-6)) { return r; }
+  let e = evalStrand(q, r.wi);
+  if (!(e.w > 1e-9)) { return r; }
+  r.weight = e.xyz / e.w;
+  r.pdf = e.w;
+  r.flags = select(GLOSSY, TRANSMIT, r.wi.z < 0.0);
+  r.ok = r.weight.x == r.weight.x && r.weight.y == r.weight.y && r.weight.z == r.weight.z;
+  return r;
+}
+
 fn lambda2(w: vec3f, a: vec2f) -> f32 {
   let q = a * w.xy;
   return (-1.0 + sqrt(1.0 + dot(q, q) / (w.z * w.z))) * 0.5;
@@ -330,7 +448,7 @@ fn evalOpaque(b: Bsdf, wo: vec3f, wi: vec3f) -> vec4f {
 }
 /// Lo que de un reparto de la parte opaca es reflejo (el de la base y el del barniz): las mismas cuentas que evalOpaque
 fn glossOf(b: Bsdf, wo: vec3f, wi: vec3f) -> vec3f {
-  if (wi.z < 0.0 || !(wo.z > 0.0)) { return vec3f(0.0); }
+  if (wi.z < 0.0 || !(wo.z > 0.0) || b.strand > 0.0) { return vec3f(0.0); }
   let h = normalize(wo + wi);
   let vh = clamp(dot(wo, h), 0.0, 1.0);
   var spec: f32;
@@ -359,6 +477,7 @@ fn glossOf(b: Bsdf, wo: vec3f, wi: vec3f) -> vec3f {
 /// Luz directa: solo la parte opaca (la luz que cruza un vidrio llega por el camino)
 fn evalBsdf(b: Bsdf, wo: vec3f, wi: vec3f) -> vec4f {
   if (!(wo.z > 1e-6) || !(abs(wi.z) > 1e-6)) { return vec4f(0.0); }
+  if (b.strand > 0.0) { return evalStrand(LOCK, wi); }
   return evalOpaque(b, wo, wi) * (1.0 - b.glass);
 }
 
@@ -454,6 +573,7 @@ fn sampleBsdf(b: Bsdf, wo: vec3f, u: vec2f, u3in: f32, thin: bool) -> Scatter {
   var r: Scatter;
   var u3 = u3in;
   if (!(abs(wo.z) > 1e-6)) { return r; }
+  if (b.strand > 0.0) { return sampleStrand(LOCK, u, u3); }
   if (u3 < b.glass) { return sampleGlass(b, wo, u, u3 / b.glass, thin); }
   if (wo.z < 0.0) { return r; }
   u3 = select(0.0, (u3 - b.glass) / (1.0 - b.glass), b.glass < 1.0);
@@ -496,4 +616,4 @@ fn sampleBsdf(b: Bsdf, wo: vec3f, u: vec2f, u3in: f32, thin: bool) -> Scatter {
 }
 
 /// Lo que la superficie devuelve en total: con esto se separa la luz del color para filtrar el ruido
-fn albedoOf(b: Bsdf) -> vec3f { return (1.0 - b.glass) * (b.espec + b.diff + b.back + b.inner * b.tint + b.top) + b.glass + 1e-3; }
+fn albedoOf(b: Bsdf) -> vec3f { if (b.strand > 0.0) { return b.tint + 0.03; } return (1.0 - b.glass) * (b.espec + b.diff + b.back + b.inner * b.tint + b.top) + b.glass + 1e-3; }

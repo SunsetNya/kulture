@@ -10,6 +10,7 @@ import { filmScene } from "./film.js"
 import { renderClips, stopIfTouched, stopMotion } from "./motion.js"
 import { lookThrough, newSubject, sceneBox, stir, workedOn, world } from "./stage.js"
 import { say, tell } from "./words.js"
+import { OTHER, at } from "./place.js"
 
 export const session = {
   /** live: el directo · replay: un paso anterior · project: un proyecto guardado */
@@ -41,7 +42,7 @@ export const session = {
 }
 
 const json = async (url) => {
-  const r = await (await fetch(url)).json()
+  const r = await (await fetch(at(url))).json()
   if (r?.ok === false) throw new Error([r.error?.message, r.error?.hint].filter(Boolean).join(" "))
   return r
 }
@@ -256,8 +257,7 @@ async function operation(e) {
 }
 
 export function connect() {
-  const es = new EventSource("/events")
-  es.onopen = async () => {
+  const es = new EventSource(at("/events")), arrive = async () => {
     session.online = true
     try {
       if (session.mode === "live") await loadLive()
@@ -272,14 +272,20 @@ export function connect() {
     }
     bus.emit("session")
   }
-  es.onmessage = (m) => {
-    queue.push(JSON.parse(m.data))
-    drain()
-  }
-  es.onerror = () => {
+  const lose = () => {
     session.online = false
     bus.emit("session")
   }
+  // El de otro Kulture va por el de aquí, que dice cuándo está y cuándo se ha cerrado
+  if (!OTHER) es.onopen = arrive
+  es.onmessage = (m) => {
+    const e = JSON.parse(m.data)
+    if (e.type === "back") return void arrive()
+    if (e.type === "away") return lose()
+    queue.push(e)
+    drain()
+  }
+  es.onerror = lose
 }
 
 // ------------------------------------------------------------------ pasos anteriores

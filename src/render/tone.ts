@@ -6,38 +6,68 @@ import type { Tone } from "../core/scene.ts"
 
 const lum = (r: number, g: number, b: number) => 0.2126 * r + 0.7152 * g + 0.0722 * b
 
-/** Sitio del gris medio (0.18) en la escala de AgX: el contraste gira a su alrededor. */
-const PIVOT = 10 / 16.499999
-/** Curva de AgX (ajuste polinómico de B. Wrensch): entrada en pasos de luz repartidos de 0 a 1. */
-const agxCurve = (v: number, contrast: number): number => {
-  // −12.47393 = log2(2^−10 · 0.18) y 4.026069 = log2(2^6.5 · 0.18): la película abarca 16.5 pasos alrededor del gris medio
-  let x = (Math.log2(v < 1e-10 ? 1e-10 : v) + 12.47393) / 16.499999
-  x = PIVOT + (x - PIVOT) * contrast
-  x = x < 0 ? 0 : x > 1 ? 1 : x
-  const x2 = x * x, x4 = x2 * x2
-  return 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232
+/**
+ * AgX entera, como la hace Blender (el método es de T. Sobotka y E. Chow; comprobada aquí contra sus números: 0,4 niveles de 255 de media). La del visor web, que se
+ * usaba antes, se salta dos cosas, y por eso apagaba los colores puros: que cada color conserve casi todo su tono, y que lo que no cabe en la pantalla se
+ * traiga dentro sin que cambie lo que brilla.
+ */
+const STOPS = 16.5, UNDER = 10, PIVOT = UNDER / STOPS, KNEE = 0.18 ** (1 / 2.4), SLOPE = 2.4
+const bend = (X: number, Y: number): number => ((SLOPE * X) ** -1.5 * ((SLOPE * (X / Y)) ** 1.5 - 1)) ** (-1 / 1.5), TOE = -bend(PIVOT, KNEE), SHOULDER = bend(1 - PIVOT, 1 - KNEE)
+/** La curva: de pasos de luz repartidos de 0 a 1 (diez por debajo del gris medio y seis y medio por encima) a luz de pantalla. */
+const film = (x: number): number => { const k = x < PIVOT ? TOE : SHOULDER, t = (SLOPE * (x - PIVOT)) / k, v = (k * t) / (1 + t ** 1.5) ** (1 / 1.5) + KNEE; return v > 0 ? v ** 2.4 : 0 }
+/** El paso de 0 a 1 de una luz, con más o menos contraste alrededor del gris medio. */
+const stopOf = (v: number, contrast: number): number => { const x = PIVOT + (Math.log2((v < 1e-10 ? 1e-10 : v) / 0.18) / STOPS) * contrast; return x < 0 ? 0 : x > 1 ? 1 : x }
+/** De la luz de la escena (Rec. 709) a los primarios con los que trabaja AgX, y de lo formado a Rec. 2020: las matrices, ya multiplicadas. */
+const A = [0.856627153315983, 0.0951212405381588, 0.0482516061458583, 0.137318972929847, 0.761241990602591, 0.101439036467562, 0.11189821299995, 0.0767994186031903, 0.811302368396859]
+const B = [0.6274, 0.3293, 0.0433, 0.0691, 0.9195, 0.0113, 0.0164, 0.088, 0.8956]
+const INTO = Array.from({ length: 9 }, (_, i) => A[i - (i % 3)] * B[i % 3] + A[i - (i % 3) + 1] * B[3 + (i % 3)] + A[i - (i % 3) + 2] * B[6 + (i % 3)])
+const [m0, m1, m2, m3, m4, m5, m6, m7, m8] = INTO
+/** Trae adentro un color con algún canal negativo: se aclara lo justo y se oscurece hasta que brille lo mismo. Ahí mismo, en `c`. */
+function inside(c: Float64Array | number[], wr: number, wg: number, wb: number): void {
+  const [r, g, b] = c, lo = r < g ? (r < b ? r : b) : g < b ? g : b
+  if (lo >= 0) return
+  const hi = r > g ? (r > b ? r : b) : g > b ? g : b, wide = hi - lo, y = wr * r + wg * g + wb * b, was = wide - (hi - y) + y, now = wide - (hi - y) + y - lo, k = now > was && now > 0 ? was / now : 1
+  c[0] = (r - lo) * k
+  c[1] = (g - lo) * k
+  c[2] = (b - lo) * k
 }
-const pow22 = (v: number): number => (v > 0 ? Math.pow(v, 2.2) : 0)
+const held = new Float64Array(3)
+/** De los tres canales ya formados (`f`), y los que tenían antes (`p`), a la pantalla. */
+function formed(pr: number, pg: number, pb: number, fr: number, fg: number, fb: number, out: Float64Array): void {
+  // El tono de un color es dónde cae su canal de en medio entre los otros dos. La curva lo corre; aquí se queda a cuatro décimas de camino
+  const ph = pr > pg ? (pr > pb ? pr : pb) : pg > pb ? pg : pb, pl = pr < pg ? (pr < pb ? pr : pb) : pg < pb ? pg : pb, wide = ph - pl
+  if (wide > 1e-9 * ph) {
+    const fh = fr > fg ? (fr > fb ? fr : fb) : fg > fb ? fg : fb, fl = fr < fg ? (fr < fb ? fr : fb) : fg < fb ? fg : fb, span = fh - fl
+    if (span > 1e-12) {
+      // El mayor y el menor se quedan donde están (0,6 · 1 + 0,4 · 1, y 0): solo se mueve el de en medio
+      const k = (0.6 * span) / wide
+      fr = fl + 0.4 * (fr - fl) + k * (pr - pl)
+      fg = fl + 0.4 * (fg - fl) + k * (pg - pl)
+      fb = fl + 0.4 * (fb - fl) + k * (pb - pl)
+    }
+  }
+  held[0] = 1.1271005818144368 * fr - 0.11060664309660323 * fg - 0.016493938717834573 * fb
+  held[1] = -0.1413297634984383 * fr + 1.157823702216272 * fg - 0.016493938717834257 * fb
+  held[2] = -0.14132976349843826 * fr - 0.11060664309660294 * fg + 1.2519364065950405 * fb
+  inside(held, 0.2627, 0.678, 0.0593)
+  const [r, g, b] = held
+  held[0] = 1.6605 * r - 0.5876 * g - 0.0728 * b
+  held[1] = -0.1246 * r + 1.1329 * g - 0.0083 * b
+  held[2] = -0.0182 * r - 0.1006 * g + 1.1187 * b
+  inside(held, 0.2126, 0.7152, 0.0722)
+  for (let i = 0; i < 3; i++) out[i] = held[i] <= 0 ? 0 : held[i] >= 1 ? 1 : held[i]
+}
 
 /**
  * Curva de tono. Entrada: color lineal ya expuesto. Salida: lineal 0..1, lista para pasar a sRGB.
- * "agx" = la de Blender por defecto: las luces altas se apagan hacia el blanco como en una película.
+ * "agx" = la de Blender: las luces altas se apagan hacia el blanco como en una película.
  * "neutral" = Khronos PBR Neutral (respeta el color hasta 0.76 y comprime las luces altas).
  * "filmic" = ACES de Hill, con el ×1/0.6 que le pone three.
  */
 export function toneMap(mode: Tone, r: number, g: number, b: number, out: Float64Array, contrast = 1): void {
   if (mode === "agx") {
-    // sRGB → Rec. 2020 → base de AgX
-    const wr = 0.6274 * r + 0.3293 * g + 0.0433 * b, wg = 0.0691 * r + 0.9195 * g + 0.0113 * b, wb = 0.0164 * r + 0.088 * g + 0.8956 * b
-    const cr = agxCurve(0.856627153315983 * wr + 0.0951212405381588 * wg + 0.0482516061458583 * wb, contrast)
-    const cg = agxCurve(0.137318972929847 * wr + 0.761241990602591 * wg + 0.101439036467562 * wb, contrast)
-    const cb = agxCurve(0.11189821299995 * wr + 0.0767994186031903 * wg + 0.811302368396859 * wb, contrast)
-    const or = pow22(1.1271005818144368 * cr - 0.11060664309660323 * cg - 0.016493938717834573 * cb)
-    const og = pow22(-0.1413297634984383 * cr + 1.157823702216272 * cg - 0.016493938717834257 * cb)
-    const ob = pow22(-0.14132976349843826 * cr - 0.11060664309660294 * cg + 1.2519364065950405 * cb)
-    r = 1.6605 * or - 0.5876 * og - 0.0728 * ob
-    g = -0.1246 * or + 1.1329 * og - 0.0083 * ob
-    b = -0.0182 * or - 0.1006 * og + 1.1187 * ob
+    const x = stopOf(m0 * r + m1 * g + m2 * b, contrast), y = stopOf(m3 * r + m4 * g + m5 * b, contrast), z = stopOf(m6 * r + m7 * g + m8 * b, contrast)
+    return formed(2 ** (STOPS * x), 2 ** (STOPS * y), 2 ** (STOPS * z), film(x), film(y), film(z), out)
   } else {
     if (contrast !== 1) {
       r = r > 0 ? 0.18 * Math.pow(r / 0.18, contrast) : 0
@@ -107,9 +137,7 @@ export function whiteBalance(warmth: number, tint = 0): [number, number, number]
 
 // ------------------------------------------------------------------ versión rápida
 
-const POW = 4096, ENC = 4096
-/** x^2.2 en pasos iguales de 0 a 1. */
-const powTable = Float32Array.from({ length: POW + 2 }, (_, i) => Math.pow(Math.min(1, i / POW), 2.2))
+const ENC = 4096
 /** Lineal → sRGB × 255, en pasos iguales de la raíz: donde la curva es empinada hay más puntos. */
 const encTable = Float32Array.from({ length: ENC + 2 }, (_, i) => {
   const v = Math.min(1, (i / ENC) * (i / ENC))
@@ -133,11 +161,8 @@ const LOGS = (bitsI[0] >> SHIFT) - BASE
 export type Look = { contrast: number; saturation: number; warmth: number; tint?: number; faded?: number; lift?: number; vivid?: number }
 export type Toner = (r: number, g: number, b: number, out: Float64Array) => void
 
-/**
- * AgX sale lavado tal cual (quita un 22 % de viveza al color de los materiales): lleva de serie el acabado «contraste
- * medio-alto» de Blender, con el que un material se ve tan vivo como el color que se le puso (±3 % de media).
- */
-export const AGX_CONTRAST = 1.25
+/** De serie, AgX lleva el acabado «contraste medio-alto» de Blender (2 niveles de 255 de diferencia con el suyo): sin él, los materiales se ven algo apagados. */
+export const AGX_CONTRAST = 1.2
 
 /** Revelador para unos ajustes: luz lineal → color de pantalla lineal 0..1. `gain` = 2^EV. `exact`: sin tablas, para guardar en 16 bits. */
 export function makeToner(mode: Tone, gain: number, look: Look = { contrast: 1, saturation: 1, warmth: 0 }, exact = false): Toner {
@@ -178,29 +203,20 @@ function curveOf(mode: Tone, gain: number, look: Look, exact: boolean): Toner {
       toneMap(mode, r + lift, g + lift, b + lift, out, contrast)
     }
   }
-  const curve = new Float32Array(LOGS + 2)
+  // Lo que da la curva para cada luz, y esa luz con su contraste: lo que hace falta de cada canal
+  const curve = new Float32Array(LOGS + 2), bright = new Float32Array(LOGS + 2)
   for (let i = 0; i < curve.length; i++) {
     bitsI[0] = ((BASE + i) << SHIFT) + (1 << (SHIFT - 1))
-    curve[i] = agxCurve(i === 0 ? 0 : bitsF[0], contrast)
+    const x = stopOf(i === 0 ? 0 : bitsF[0], contrast)
+    curve[i] = film(x)
+    bright[i] = 2 ** (STOPS * x)
   }
   const at = (v: number): number => {
-    if (!(v > LOW)) return curve[0]
+    if (!(v > LOW)) return 0
     bitsF[0] = v
     const i = (bitsI[0] >> SHIFT) - BASE
-    return curve[i > LOGS ? LOGS : i]
+    return i > LOGS ? LOGS : i
   }
-  const p22 = (v: number): number => {
-    if (!(v > 0)) return 0
-    const x = v * POW
-    if (x >= POW) return 1 + (v - 1) * 2.2
-    const i = x | 0
-    return powTable[i] + (powTable[i + 1] - powTable[i]) * (x - i)
-  }
-  // Las dos matrices de entrada, ya multiplicadas
-  const A = [0.856627153315983, 0.0951212405381588, 0.0482516061458583, 0.137318972929847, 0.761241990602591, 0.101439036467562, 0.11189821299995, 0.0767994186031903, 0.811302368396859]
-  const B = [0.6274, 0.3293, 0.0433, 0.0691, 0.9195, 0.0113, 0.0164, 0.088, 0.8956]
-  const m = Array.from({ length: 9 }, (_, i) => A[i - (i % 3)] * B[i % 3] + A[i - (i % 3) + 1] * B[3 + (i % 3)] + A[i - (i % 3) + 2] * B[6 + (i % 3)])
-  const [m0, m1, m2, m3, m4, m5, m6, m7, m8] = m
   return (r, g, b, out) => {
     r *= kr
     g *= kg
@@ -212,16 +228,8 @@ function curveOf(mode: Tone, gain: number, look: Look, exact: boolean): Toner {
       b = l + q * (b - l)
     }
     if (lift) (r += lift), (g += lift), (b += lift)
-    const cr = at(m0 * r + m1 * g + m2 * b), cg = at(m3 * r + m4 * g + m5 * b), cb = at(m6 * r + m7 * g + m8 * b)
-    const or = p22(1.1271005818144368 * cr - 0.11060664309660323 * cg - 0.016493938717834573 * cb)
-    const og = p22(-0.1413297634984383 * cr + 1.157823702216272 * cg - 0.016493938717834257 * cb)
-    const ob = p22(-0.14132976349843826 * cr - 0.11060664309660294 * cg + 1.2519364065950405 * cb)
-    r = 1.6605 * or - 0.5876 * og - 0.0728 * ob
-    g = -0.1246 * or + 1.1329 * og - 0.0083 * ob
-    b = -0.0182 * or - 0.1006 * og + 1.1187 * ob
-    out[0] = r <= 0 ? 0 : r >= 1 ? 1 : r
-    out[1] = g <= 0 ? 0 : g >= 1 ? 1 : g
-    out[2] = b <= 0 ? 0 : b >= 1 ? 1 : b
+    const x = at(m0 * r + m1 * g + m2 * b), y = at(m3 * r + m4 * g + m5 * b), z = at(m6 * r + m7 * g + m8 * b)
+    formed(bright[x], bright[y], bright[z], curve[x], curve[y], curve[z], out)
   }
 }
 

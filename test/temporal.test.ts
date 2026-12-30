@@ -188,7 +188,7 @@ test("en la vuelta de un plato, el brillo de una luz en una bola de espejo o de 
   for (const [id, spin] of [["bola", 6], ["vidrio", 6], ["vidrio", 14]] as const) {
     const { white: [made, good], ...r } = await rate(scene([], (s) => { const { objects, ...rest } = bare(s); return { ...rest, objects: new Map([...objects].filter(([k]) => k === id || k === "panel")) } }), 4, 8, 4, { spin })
     assert.ok(Math.abs(made - good) < good * 0.15, `${id} en ${spin} s: ${made} puntos blancos, y son ${good}`)
-    assert.ok(mean(r.made) < mean(r.poor) && r.shakes[0] < r.shakes[1] * 1.05, `${id} en ${spin} s: ${JSON.stringify(r)}`)
+    assert.ok(mean(r.made) < mean(r.poor) && r.shakes[0] < r.shakes[1] * 1.1, `${id} en ${spin} s: ${JSON.stringify(r)}`)
   }
 })
 

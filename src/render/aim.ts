@@ -65,7 +65,7 @@ export function aim(ctx: Ctx, S: Float64Array, surf: Float64Array, thin: boolean
   const tryOne = (dx: number, dy: number, dz: number, dist: number, r: number, g: number, b: number, density: number, liked: number, shadow: number, pdf: number): void => {
     const z = dx * S[3] + dy * S[4] + dz * S[5], side = dx * S[6] + dy * S[7] + dz * S[8]
     // Por delante, o por detrás si es una lámina que deja pasar la luz
-    if (!((z > 1e-6 && side > 0) || (z < -1e-6 && side < 0 && surf[SURF.TRANSLUCENCY] > 0))) return
+    if (!((z > 1e-6 && side > 0) || (z < -1e-6 && side < 0 && (surf[SURF.TRANSLUCENCY] > 0 || surf[SURF.GRAIN] >= 4)))) return
     if (floor && dz < -1e-9 && pz > floor.z && (floor.z - pz) / dz < dist) return
     bsdfEval(surf, S[15], S[16], S[17], dx * S[9] + dy * S[10] + dz * S[11], dx * S[12] + dy * S[13] + dz * S[14], z, thin, ev)
     if (hush & HUSHED) {

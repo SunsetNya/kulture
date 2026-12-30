@@ -4,7 +4,8 @@
 
 import { type Vec3, v3 } from "../math/vec.ts"
 import { type Pose, type Posed, type Quat, type RigDef, evalPose, moveWorld, qaxis, qconj, qfromAxes, qmul, qnorm, qrot, rotateWorld, tall } from "./rig.ts"
-import { type Body, type Leg, type Limb, bodyOf, hang, legsOf, perched, relaxed, rolled } from "./gait.ts"
+import { bodyOf, hang, relaxed } from "./gait.ts"
+import { type Body, type Leg, type Limb, legsOf, perched, rolled } from "./legs.ts"
 import { type Plant, posedOf, settle } from "./play.ts"
 import { between } from "./limb.ts"
 import { enforce, reachWithin } from "./limits.ts"

@@ -136,7 +136,7 @@ defineOp({
       for (let i = 0; i < T.length; i += 9) for (const k of flip ? [0, 6, 3] : [0, 3, 6]) P.push(...m4.point(w, [T[i + k], T[i + k + 1], T[i + k + 2]]))
     }
     const b = bodyFrom(P)
-    if (!b) throw new KultureError("bad_params", `"${root.id}" no encierra nada: hace falta una malla cerrada con volumen.`, { path: "from", hint: "Mira `ask { what: \"check\" }`: si tiene bordes abiertos, ciérrala con mesh.fill o usa mesh.remesh." })
+    if (!b) throw new KultureError("bad_params", `"${root.id}" no encierra nada: hace falta una malla cerrada con volumen.`, { path: "from", hint: "Mira `ask { what: \"health\" }`: si tiene bordes abiertos, ciérrala con mesh.fill o usa mesh.remesh." })
     const def = build(p, { ...base, shape: "body", size: b.size, body: b.body }, usual), at: Vec3 = [b.min[0] + b.size[0] / 2, b.min[1] + b.size[1] / 2, b.min[2]]
     const o = tx.add({ name: p.name ?? `${root.name} ${p.look}`, volume: def, t: at })
     tx.update(root.id, { visible: false })

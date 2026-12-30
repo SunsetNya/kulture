@@ -305,6 +305,21 @@ test("cabezas y dedos de una mano: con lo de antes en memoria sale lo mismo que 
   })
 })
 
+test("una cabellera pelo a pelo: con lo de antes en memoria sale lo mismo que de cero, se cambie lo que se cambie", () => {
+  const guide = (x: number, end = 0.95): number[][] => [[x, -0.02, 1.118], [x * 1.4, -0.09, 1.12], [x * 1.7, -0.135, 1.02], [x * 1.8, -0.14, end]], guides = [guide(-0.03), guide(0.01), guide(0.04)]
+  against<{ craneo?: object; pelo?: object }>(["melena"], [
+    ["nada", {}], ["el cráneo, un pelo más grande", { craneo: { radius: 0.1201 } }], ["el cráneo, en otro sitio", { craneo: { at: [0, 0, 1.0001] } }], ["una guía, un pelo más larga", { pelo: { guides: [guides[0], guide(0.01, 0.9499), guides[2]] } }], ["una guía menos", { pelo: { guides: guides.slice(1) } }],
+    ["un pelo más", { pelo: { count: 121 } }], ["más onda", { pelo: { wave: 0.0031 } }], ["otra semilla", { pelo: { seed: 2 } }], ["cada guía, un mechón", { pelo: { each: true } }], ["otro color en la punta", { pelo: { end: "#6b4328" } }], ["más finos", { pelo: { radius: 0.00004 } }],
+  ], (k, s) => ok(k.do({ ops: [{ op: "mesh.sphere", name: "craneo", radius: 0.12, at: [0, 0, 1], segments: 32, rings: 20, ...s.craneo }, { op: "hair.groom", name: "melena", on: "craneo", guides, count: 120, reach: 0.02, segments: 6, ...s.pelo }] } as any)))
+})
+
+test("una cabellera repartida en mechones: con lo de antes en memoria sale lo mismo que de cero, se cambie lo que se cambie", () => {
+  const guide = (x: number, end = 0.9): number[][] => [[x, -0.02, 1.118], [x * 1.4, -0.09, 1.12], [x * 1.7, -0.135, 1.02], [x * 1.8, -0.14, end]]
+  against<{ pelo?: object; huesos?: object; cuello?: number }>(["mechones"], [
+    ["nada", {}], ["el pelo, un poco más largo", { pelo: { guides: [guide(-0.05), guide(0.0, 0.8999), guide(0.05)] } }], ["un mechón más", { huesos: { count: 5 } }], ["un hueso más en cada uno", { huesos: { joints: 4 } }], ["pegado hasta más abajo", { huesos: { hold: 0.2 } }],
+  ], (k, s) => ok(k.do({ ops: [{ op: "mesh.sphere", name: "craneo", radius: 0.12, at: [0, 0, 1], segments: 32, rings: 20 }, { op: "hair.groom", name: "melena", on: "craneo", guides: [guide(-0.05), guide(0.0), guide(0.05)], count: 120, reach: 0.02, segments: 6, ...s.pelo }, { op: "rig.create", name: "ana", bones: [{ name: "cuello", head: [0, 0, 0.7], tail: [0, 0, 0.9] }, { name: "cabeza", parent: "cuello", head: [0, 0, 0.9], tail: [0, 0, 1.1] }] }, { op: "hair.rig", target: "melena", rig: "ana", bone: "cabeza", count: 4, joints: 3, ...s.huesos }] } as any)))
+})
+
 test("un suelo de cerca: con lo de antes en memoria sale lo mismo que de cero, se cambie lo que se cambie", () => {
   const rows = (up = 0) => Array.from({ length: 12 }, (_, j) => Array.from({ length: 12 }, (_, i) => 0.9 * Math.max(0, Math.min(1, (i - 3) / 4)) ** 2 + 0.01 * j + (i === 3 && j === 4 ? up : 0))), relief = [{ kind: "chips", size: 0.1, height: 0.02, where: { tilt: [10, 30] } }], marks = { hielo: [{ weight: 1, where: { hollow: [0, 0.05] } }] }
   against<object>(["suelo"], [

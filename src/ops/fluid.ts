@@ -1,6 +1,11 @@
 // Líquidos: llenar un recipiente, con su forma exacta por dentro.
 
-import { type Vec3, m4, r3, v3 } from "../math/vec.ts"
+import { type Collider, CONTACTS, DEPTH, contactsOf } from "../cloth/collider.ts"
+import { FROTHS } from "../fluid/froth.ts"
+import { flowOf, toldStill, type Told } from "../core/flow.ts"
+import { lazily } from "../core/lazy.ts"
+import type { Motes } from "../motes/motes.ts"
+import { type Mat4, type Vec3, m4, r3, v3 } from "../math/vec.ts"
 import { type Tx, defineOp, runOp } from "../core/ops.ts"
 import { S } from "../core/schema.ts"
 import { KultureError } from "../core/errors.ts"
@@ -15,6 +20,7 @@ import { brief } from "../core/rest.ts"
  * Lo que lleva dentro un líquido: su material, de la biblioteca y con sus cambios. Los opacos de color se tragan el azul y el verde en décimas de milímetro: con
  * lo que anda la luz por la leche, todo el borde de arriba salía blanco.
  */
+const frothLater = lazily(import.meta.url)<typeof import("../fluid/froth.ts")>("../fluid/froth.ts"), skinLater = lazily(import.meta.url)<typeof import("../fluid/skin.ts")>("../fluid/skin.ts"), skinsLater = lazily(import.meta.url)<typeof import("../fluid/skins.ts")>("../fluid/skins.ts"), motesLater = lazily(import.meta.url)<typeof import("../motes/motes.ts")>("../motes/motes.ts")
 export const LIQUIDS: { readonly [name: string]: { readonly does: string; readonly from: string; readonly set?: Record<string, unknown> } } = {
   water: { does: "agua", from: "water" }, wine: { does: "vino tinto", from: "wine" }, milk: { does: "leche", from: "milk" }, honey: { does: "miel", from: "honey" },
   coffee: { does: "café solo", from: "wine", set: { attenuationColor: "#2a0f04", attenuationDistance: 0.004 } }, latte: { does: "café con leche", from: "milk", set: { color: "#b98a5e", subsurfaceRadius: [0.0009, 0.0005, 0.00025] } }, tea: { does: "té", from: "water", set: { attenuationColor: "#b4560f", attenuationDistance: 0.03 } },
@@ -24,6 +30,51 @@ export const LIQUIDS: { readonly [name: string]: { readonly does: string; readon
 /** Con esta etiqueta el trazador sabe que cede el sitio a lo sólido donde se encajan. */
 export const LIQUID = "liquid"
 const kinds = Object.entries(LIQUIDS).map(([k, v]) => `${k} (${v.does})`).join(", ")
+export const foamParam = S.num("Espuma y burbujas: 0, ninguna; 1, la que le toca (el agua apenas la aguanta un segundo; una cerveza hace corona); 2, el doble. La miel, la sopa y el aceite no hacen.", { default: 0, min: 0, max: 5 })
+/** Lo hondo que es el líquido en cada fotograma: la altura por debajo de la que está el 80 % de lo que hay. */
+export const deepIn = (frames: readonly Float32Array[], low: number | null, h: number): ((f: number) => number) => {
+  const all = frames.map((P) => { const z: number[] = []; for (let i = 2; i < P.length; i += 9) z.push(P[i]); if (z.length < 20 || low === null) return 0; z.sort((a, b) => a - b); return Math.max(0, z[Math.floor(z.length * 0.8)] - low) / 0.8 })
+  return (f) => (all[f] > h ? all[f] : 0)
+}
+const carried = (m: PolyMesh, M: Mat4): PolyMesh => m.withPositions(Array.from({ length: m.nv }, (_, v) => m4.point(M, m.vert(v))).flat())
+/** Pone la espuma de un líquido que se mueve: unas partículas que cuelgan de su recipiente. `into`: del mundo en que se calculó al espacio de él. Devuelve cuántas. */
+export function foamed(tx: Tx, liquid: Obj, like: string, how: { frames: readonly Float32Array[]; speeds: readonly Float32Array[]; h: number; walls: Collider | null; box: { min: Vec3; max: Vec3 }; /** Lo hondo que es el líquido en cada fotograma, y qué parte del movimiento ha pasado. */ deep: (f: number) => number; down: (f: number) => readonly [number, number, number]; into: Mat4; start: number; fps: number; amount: number; rest?: { z: number; part: (f: number) => number } }): Record<string, unknown> {
+  const name = `espuma de ${liquid.id}`
+  for (const o of [...tx.objects.values()]) if (o.name === name || o.name === `corona de ${liquid.id}`) tx.remove(o.id)
+  const kind = FROTHS[like]
+  if (!how.amount) return {}
+  if (!kind) { tx.warnings.push(`${LIQUIDS[like].does[0].toUpperCase()}${LIQUIDS[like].does.slice(1)} no hace espuma.`); return {} }
+  const told: Record<string, unknown> = {}
+  if (kind.head) {
+    // La corona: la misma piel que el líquido, a su medida
+    const { thick, lasts } = kind.head, deepest = Math.max(...how.frames.map((_, f) => how.deep(f))), most = Math.min(0.06, thick * deepest * how.amount), fine = Math.max(0.0012, Math.min(0.5 * how.h, most / 5)), wall = how.walls, tmp = new Float64Array(6 * CONTACTS)
+    const thickAt = (f: number): number => { const t = f / how.fps, made = Math.min(1, how.deep(f) / Math.max(1e-9, 0.92 * deepest)), begun = how.frames.findIndex((_, q) => how.deep(q) > 0.05 * deepest) / how.fps; return most * made ** 1.3 * Math.min(1, (t - begun) / 0.4) * Math.exp(-Math.max(0, t - begun) / lasts) }
+    // Dentro del vaso: desde el centro del líquido se llega sin cruzar una pared
+    const end = how.frames[how.frames.length - 1], mid: Vec3 = [0, 0, 0], sight = wall ? new Probe(Float32Array.from(wall.tri), new Float32Array(wall.tri.length)) : null
+    for (let i = 0; i < end.length; i++) mid[i % 3] += (3 * end[i]) / end.length
+    const points = frothLater().headOf({ frames: how.frames, h: how.h, spacing: fine, thick: thickAt, down: how.down, ...(how.rest ? { rest: how.rest } : {}), inside: (x, y, z) => { if (!wall || !sight) return true; const d: Vec3 = [x - mid[0], y - mid[1], 0], l = Math.hypot(d[0], d[1]); if (l > 1e-9 && sight.cast([mid[0], mid[1], z], [d[0] / l, d[1] / l, 0], l + 0.3 * fine)) return false; return contactsOf(wall, x, y, z, 0.4 * fine, tmp, 0) === 0 || DEPTH[0] > 0.3 * fine } })
+    const skins = skinsLater().skinsOf(skinLater().mouldOf(how.box.min, how.box.max, 2 * fine, wall), points), local = skins.map((s) => carried(meshFrom(s), how.into)), first = local.findIndex((m) => m.nf > 0)
+    if (first >= 0) {
+      const mat = `corona de ${LIQUIDS[like].does}`, film = flowOf(local, { start: how.start, fps: how.fps, region: "surface" })
+      if (!tx.materials.has(mat)) runOp(tx, tx.state, { op: "material.create", name: mat, color: kind.color, roughness: 0.6, subsurface: 0.7, subsurfaceRadius: [0.004, 0.003, 0.0018], layers: [{ name: "burbujas", mask: { cells: { size: 0.0016 } }, set: { height: 0.00035 } }, { name: "ojos", mask: { cells: { mode: "dots", size: 0.006, radius: 0.28, vary: 0.8, soft: 0.6, seed: 4 } }, set: { height: -0.0006 }, amount: 0.8 }] }, `el material «${mat}»`, new Set())
+      const o = tx.add({ name: `corona de ${liquid.id}`, mesh: local[local.length - 1], parent: liquid.parent, materials: [tx.material(mat).id], smooth: 180 })
+      tx.update(o.id, { flow: film })
+      told.head = { id: o.id, thick: r3(thickAt(how.frames.length - 1)) }
+    }
+  }
+  const size = Math.min(kind.head ? 0.0022 : 0.005, 0.3 * how.h), out = frothLater().froth({ ...how, walls: how.walls ? Float32Array.from(how.walls.tri) : null, like: kind, size, most: Math.round(9000 * Math.min(1, how.amount)), seed: 3 })
+  if (!out && told.head) return told
+  if (!out) { tx.warnings.push("Se mueve tan despacio que no coge aire: no sale espuma. Échalo desde más alto o muévelo con más fuerza."); return {} }
+  const { into } = how, k = v3.len([into[0], into[1], into[2]]), legs = out.legs
+  for (let i = 0; i < legs.length; i += 8) { const p = m4.point(into, [legs[i + 1], legs[i + 2], legs[i + 3]]), v = m4.dir(into, [legs[i + 4], legs[i + 5], legs[i + 6]]); legs.set([...p, ...v], i + 1) }
+  const mat = `espuma de ${LIQUIDS[like].does}`
+  if (!tx.materials.has(mat)) runOp(tx, tx.state, { op: "material.create", name: mat, color: kind.color, roughness: 0.25, opacity: kind.opacity }, `el material «${mat}»`, new Set())
+  const motes: Motes = { kind: "own", own: frothLater().bubble(), slots: 1, size: size * k, flat: false, drag: 1e-3, fall: 0, wind: [0, 0, 0], gust: 0, swirl: 0, eddy: 1, sway: 0, beat: 1, spin: 0, streak: 0, fade: [0.03, 0.12], tones: 1, shade: "cool", seed: 3, loop: 0, main: out.count, born: out.born, legs }
+  const over = motesLater().planOf(motes).over, flow: Told = { start: how.start, end: Math.round((how.start + over) * 1e6) / 1e6, pace: [[0, 1]], motes }
+  const o = tx.add({ name, kind: "particles", mesh: toldStill(flow), materials: [tx.material(mat).id], smooth: 180, parent: liquid.parent })
+  tx.update(o.id, { flow })
+  return { ...told, foam: { id: o.id, bubbles: out.count, top: out.top } }
+}
 /** El material de un líquido, creado la primera vez. */
 export function liquidMaterial(tx: Tx, like: string): string {
   const { from, set, does } = LIQUIDS[like], name = does

@@ -7,7 +7,7 @@
 import { type Vec3, v3 } from "../math/vec.ts"
 import { type Clip, type Key, type Pose, blendPoses, evalPose, qaxis, qconj, qmul, qnorm, rotateWorld } from "./rig.ts"
 import { type Plant, folds, posedOf, settle } from "./play.ts"
-import { perched } from "./gait.ts"
+import { perched } from "./legs.ts"
 import { type Build, type Foot, type Hand, type Stance, balanced, leanOver, poseOf, sits, weightOf } from "./stance.ts"
 
 /** Lo que hay que saber para poner a alguien en un sitio, visto desde su esqueleto: a qué altura está lo que pisa o lo que lo sostiene, y desde dónde hasta dónde. Hacia delante es −Y. */
@@ -226,12 +226,13 @@ export function jump(b: Build, was: Held, by: Vec3, high: number, g: number): Ac
       if (t > t2 && t < t3) return flying(t - t2)
       if (t <= t2) {
         const d = seg(t, 0, t1), x = Math.max(0, (t - t1) / push), z = x > 0 ? herm(t - t1, push, -deep, 0, up, v0) : mix(was.hips[2], -deep, d), rel = x > 0 ? herm(t - t1, push, 0, 0, ahead, vy) : 0
-        const s: Stance = { hips: [0, 0.4 * deep * d * (1 - mj(x)), z], ...lean(mix(46 * d, tip, mj(x * 1.05))), down: 12 * d * (1 - mj(x)), feet: pair(feet.map((f): Foot => ({ ...f, pitch: -52 * mj((x - 0.3) / 0.7) }))), hands: both({ forward: along(t, [[0, 0], [0.8 * t1, -42], [t2, 118]]), out: mix(b.out, 18, mj(x)), elbow: 11 + 3 * mj(x) + 40 * hump((t - 0.6 * t1) / (t2 - 0.6 * t1)) }) }
+        const s: Stance = { hips: [0, 0.4 * deep * d * (1 - mj(x)), z], ...lean(mix(46 * d, tip, mj(x * 1.05))), down: 12 * d * (1 - mj(x)), feet: pair(feet.map((f): Foot => ({ ...f, pitch: -52 * mj((x - 0.3) / 0.7) }))), hands: both({ forward: along(t, [[0, 0], [0.7 * t1, -42], [t2, 118]]), out: mix(b.out, 18, mj(x)), elbow: 11 + 3 * mj(x) + 40 * hump((t - 0.6 * t1) / (t2 - 0.6 * t1)) }) }
         const steady = x < 1 ? balanced(b, s, [null, y0 - 0.05 * b.size]) : s
         return { ...steady, hips: v3.add([0, mix(steady.hips[1], 0, mj(x)), z], back(rel)) }
       }
+      // Al caer, los brazos no se paran con el cuerpo: siguen hacia atrás y vuelven
       const s = t - t3, u = seg(t, t4 - 0.1 * brake, T), z = s < brake ? herm(s, brake, hz, -fall, hz - soft, 0) : mix(hz - soft, 0, u), rel = herm(s, brake + 0.45 * p, -ahead, vy, 0, 0), k = mj(s / brake)
-      const st: Stance = { hips: [0, 0, z], ...lean(mix(mix(20, 42, k), 0, u)), down: mix(12, 14, k) * (1 - u), feet: pair(feet.map((f): Foot => ({ ...f, pitch: 6 * (1 - mj(s / (0.4 * brake))) }))), hands: both({ forward: mix(mix(60, 34, k), 0, u), out: mix(18, b.out, u), elbow: mix(18, 26, k) - 15 * u }) }, even = mj(s / (1.3 * brake)), steady = even > 0 ? balanced(b, st, [null, y0 - 0.045 * b.size]) : st
+      const st: Stance = { hips: [0, 0, z], ...lean(mix(mix(20, 42, k), 0, u)), down: mix(12, 14, k) * (1 - u), feet: pair(feet.map((f): Foot => ({ ...f, pitch: 6 * (1 - mj(s / (0.4 * brake))) }))), hands: both({ forward: along(s, [[0, 60], [1.5 * brake, -16], [T - t3, 0]]), out: mix(18, b.out, u), elbow: mix(18, 26, k) - 15 * u }) }, even = mj(s / (1.3 * brake)), steady = even > 0 ? balanced(b, st, [null, y0 - 0.045 * b.size]) : st
       return { ...steady, hips: v3.add([0, even * steady.hips[1], z], back(rel * (1 - even))) }
     },
   }

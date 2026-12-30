@@ -3,7 +3,7 @@
 // tiene ruido ni pasa por ningún filtro (el que junta varios fotogramas de un vídeo la borraría: ninguna hebra dura en su sitio más de uno o dos).
 // La misma cuenta está en src/gpu/wgsl/drift.wgsl, para los fotogramas de un vídeo; las fotos se revelan aquí, vengan del trazador que vengan. Por dónde corre lo prepara driftbed.ts.
 
-import { unbent } from "../core/eye.ts"
+import { lineOf, sideOf } from "./lens.ts"
 import { noise3 } from "../tex/noise.ts"
 import type { PackedCamera } from "./types.ts"
 
@@ -66,16 +66,11 @@ export const toSun = (A: Float32Array, dx: number, dy: number, dz: number): numb
 export type Swept = { w: number; h: number; light: Float32Array; alpha: Float32Array; depth: Float32Array; camera: PackedCamera; drift: Float32Array }
 /** La suma sobre la luz de cada píxel, por filas (side/kernels.ts). */
 export function driftRows({ w, h, light, alpha, depth, camera: cam, drift: A }: Swept, from: number, to: number): void {
-  const got = new Float64Array(2)
+  const got = new Float64Array(2), line = new Float64Array(6)
   for (let y = from; y < to; y++) for (let x = 0; x < w; x++) {
-    const i = y * w + x, u = (((x + 0.5) / w) * 2 - 1 + (cam.crop?.x ?? 0)) * cam.tanX, v = (1 - ((y + 0.5) / h) * 2 + (cam.crop?.y ?? 0)) * cam.tanY, k = cam.ortho ? 1 : unbent(cam.bend, u * u + v * v), r = cam.right, q = cam.up, f = cam.forward
-    let [ox, oy, oz] = cam.eye, [dx, dy, dz] = f
-    if (cam.ortho) (ox += r[0] * u + q[0] * v), (oy += r[1] * u + q[1] * v), (oz += r[2] * u + q[2] * v)
-    else {
-      ;(dx += (r[0] * u + q[0] * v) * k), (dy += (r[1] * u + q[1] * v) * k), (dz += (r[2] * u + q[2] * v) * k)
-      const l = Math.sqrt(dx * dx + dy * dy + dz * dz)
-      ;(dx /= l), (dy /= l), (dz /= l)
-    }
+    const i = y * w + x, gx = (x + 0.5) / w, gy = (y + 0.5) / h
+    if (!lineOf(cam, gx, gy, sideOf(cam, gx, gy), line)) continue
+    const [ox, oy, oz, dx, dy, dz] = line
     driftAlong(A, ox, oy, oz, dx, dy, dz, alpha[i] > 0 ? depth[i] / alpha[i] : 1e6, got)
     if (!(got[0] > 0)) continue
     const p = got[1] * toSun(A, dx, dy, dz)

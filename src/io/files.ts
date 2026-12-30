@@ -1,6 +1,7 @@
 // Guardar y abrir proyectos de Kulture, y exportar a formatos que abren Blender, motores de juego e impresoras 3D:
 // GLB (glTF binario, con materiales y texturas), OBJ y STL. glTF usa Y arriba; Kulture, Z arriba: se convierte al exportar.
 
+import { checkedForce } from "../core/force.ts"
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync } from "node:fs"
 import { basename, dirname } from "node:path"
 import { gunzipSync } from "../core/zip.ts"
@@ -114,6 +115,13 @@ function written(doc: Document, bulk: Bulk | null): { head: object; shapes: unkn
  * Cómo se escribe cada objeto. `once`: lo grande, que pueden llevar varios; `lean`: lo último que se le hace a cada uno; `bulk`: las listas largas van aparte,
  * y no en letras. Lo usan el archivo de un proyecto y el diario (journal.ts).
  */
+/** Los pasos intermedios de una piel, leídos: o están bien, o se vuelven a sacar de su malla. */
+function midFrom(sk: any, read: (v: any) => any): { full?: number; mid?: { bone: Uint16Array; part: Uint8Array; at: Float32Array } } {
+  const full = Number.isInteger(sk.full) && sk.full > 0 && sk.full < 32768 ? sk.full : undefined, q = read(sk.mid), bone = read(q?.bone), part = read(q?.part), at = read(q?.at), isList = (l: unknown): l is ArrayLike<number> => Array.isArray(l) || ArrayBuffer.isView(l)
+  const fine = full && isList(bone) && isList(part) && isList(at) && bone.length === part.length && bone.length % 4 === 0 && at.length === (bone.length / 4) * 3 && Array.from(bone as ArrayLike<number>).every((b) => b < full)
+  return { ...(full ? { full } : {}), ...(!fine ? {} : { mid: { bone: Uint16Array.from(bone as ArrayLike<number>), part: Uint8Array.from(part as ArrayLike<number>), at: Float32Array.from(at as ArrayLike<number>) } }) }
+}
+
 export function writer(state: State, once: (x: object, make: () => unknown) => unknown, lean: (v: unknown) => unknown, bulk: boolean): (o: Obj) => unknown {
   /** Los arrays tipados no se guardan bien en JSON: van como listas, con las cifras que hacen falta. */
   const numbers = (l: ArrayLike<number>, digits = 0): unknown => (bulk ? l : digits ? Array.from(l, (v) => Math.round(v * digits) / digits) : Array.from(l))
@@ -128,8 +136,8 @@ export function writer(state: State, once: (x: object, make: () => unknown) => u
   return (o) => lean({
       id: o.id, name: o.name, kind: o.kind, parent: o.parent, t: o.t, r: o.r, s: o.s, visible: o.visible, ...(o.off ? { off: true } : {}),
       modifiers: savedModifiers(o.modifiers, meshOf), materials: o.materials, smooth: o.smooth, tags: o.tags, by: o.by, visibleTo: o.visibleTo, role: o.role,
-      clay: o.clay, texFrame: o.texFrame, light: o.light, camera: o.camera, volume: o.volume?.film ? { ...o.volume, film: once(o.volume.film, () => (bulk ? o.volume!.film : packedFilm(o.volume!.film!))) } : o.volume, curve: o.curve, rig: o.rig, motion: o.motion,
-      skin: o.skin ? { ...o.skin, shape: undefined, idx: once(o.skin.idx, () => numbers(o.skin!.idx)), w: once(o.skin.w, () => numbers(o.skin!.w, 1e5)), mats: o.skin.mats ? numbers(o.skin.mats) : undefined } : undefined,
+      clay: o.clay, texFrame: o.texFrame, light: o.light, camera: o.camera, force: o.force, volume: o.volume?.film ? { ...o.volume, film: once(o.volume.film, () => (bulk ? o.volume!.film : packedFilm(o.volume!.film!))) } : o.volume, curve: o.curve, rig: o.rig, motion: o.motion,
+      skin: o.skin ? { ...o.skin, shape: undefined, idx: once(o.skin.idx, () => numbers(o.skin!.idx)), w: once(o.skin.w, () => numbers(o.skin!.w, 1e5)), mats: o.skin.mats ? numbers(o.skin.mats) : undefined, mid: o.skin.mid && once(o.skin.mid, () => ({ bone: numbers(o.skin!.mid!.bone), part: numbers(o.skin!.mid!.part), at: numbers(o.skin!.mid!.at, 1e6) })) } : undefined,
       // La de un líquido que se cuenta sale de su receta: medio millón de caras que no hace falta escribir
       mesh: o.mesh && !(o.flow && isTold(o.flow)) ? meshOf(o.mesh) : undefined,
       source: o.source && once(o.source, () => madeFrom(o.source!)),
@@ -385,9 +393,10 @@ export function documentOf(data: any, file: string): Document {
       clay: o.clay,
       ...(Array.isArray(o.texFrame) && o.texFrame.length === 16 ? { texFrame: o.texFrame } : {}),
       ...(o.rig ? { rig: { bones: o.rig.bones ?? [], pose: o.rig.pose ?? {}, poses: o.rig.poses ?? {}, clips: o.rig.clips ?? {}, ...(o.rig.limits ? { limits: o.rig.limits } : {}), ...(o.rig.soles ? { soles: o.rig.soles } : {}) } } : {}),
-      ...(sk && isList(sk.idx) && isList(sk.w) ? { skin: { ...sk, idx: pack(sk.idx, indices), w: pack(sk.w, floats), mats: sk.mats ? pool.list(floats(sk.mats)) : undefined } } : {}),
+      ...(sk && isList(sk.idx) && isList(sk.w) ? { skin: { ...sk, idx: pack(sk.idx, indices), w: pack(sk.w, floats), mats: sk.mats ? pool.list(floats(sk.mats)) : undefined, ...midFrom(sk, read) } } : {}),
       ...(o.light ? { light: { ...DEFAULT_LIGHT, ...o.light } } : {}),
       ...(o.camera ? { camera: { ...DEFAULT_CAMERA, ...o.camera } } : {}),
+      ...(o.kind === "empty" && o.force ? { force: checkedForce(o.force, whose) } : {}),
       ...(o.kind === "volume" && o.volume ? { volume: checkedVolume(o.volume.film ? { ...o.volume, film: gasFrom(read(o.volume.film), whose) } : o.volume, whose) } : {}),
       ...(o.motion ? { motion: checkedMotion(o.motion, whose) } : {}),
       ...(o.kind === "curve" && o.curve ? { curve: checkedCurve(o.curve, whose) } : {}),
@@ -416,7 +425,7 @@ export function documentOf(data: any, file: string): Document {
   // Un corte rehecho puede salir con otro número de vértices que al guardar: sus pesos se calculan de nuevo
   for (const o of objects.values()) {
     const rig = o.skin && objects.get(o.skin.rig)
-    if (o.skin && rig?.rig && o.modifiers.length && o.skin.n !== restMesh(o).nv) objects.set(o.id, { ...o, skin: computeSkin({ objects, materials, scene }, o, rig, o.skin.mode === "own" ? "auto" : o.skin.mode, o.skin.bone, o.skin.smooth, o.skin.without) })
+    if (o.skin && rig?.rig && o.modifiers.length && o.skin.n !== restMesh(o).nv) objects.set(o.id, { ...o, skin: computeSkin({ objects, materials, scene }, o, rig, o.skin.mode === "own" ? "auto" : o.skin.mode, o.skin.bone, o.skin.smooth, o.skin.without, false, !!o.skin.full) })
   }
   // El que se guardó sin nombre se llama como su archivo
   return Document.opened(data.name && data.name !== UNNAMED ? data.name : titleOf(file), { objects, materials, scene }, `Abrir ${basename(file)}`)

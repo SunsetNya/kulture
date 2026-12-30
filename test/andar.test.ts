@@ -11,7 +11,7 @@ import { type State, evaluatedMesh, worldBox, worldMatrix } from "../src/core/do
 import { stateAtTime, timeLength } from "../src/core/time.ts"
 import { covered, layersAt } from "../src/core/motion.ts"
 import { bodyOf } from "../src/rig/gait.ts"
-import { bend } from "../src/rig/play.ts"
+import { bend, playPose } from "../src/rig/play.ts"
 import { footwork, gaitOf } from "../src/rig/plant.ts"
 import { type RigDef, evalPose } from "../src/rig/rig.ts"
 import { type Vec3, m4, v3 } from "../src/math/vec.ts"
@@ -133,7 +133,7 @@ test("anim.gait: la velocidad y el paso salen de la pierna, los pies van con el 
   const r = run(k, { op: "anim.gait", target: "ana", kind: "run" }).results[0]
   near(r.speed, Math.sqrt(G * leg), 1e-3, "corriendo")
   assert.ok(r.step > 1.3 * w.step && r.duration < w.duration, "corriendo, pasos más largos y más seguidos")
-  for (const [name, down] of [["andar", 0.6], ["correr", 0.36]] as const) {
+  for (const [name, down] of [["andar", 0.6], ["correr", 0.365625]] as const) {
     const o = rigOf(k), clip = o.rig.clips[name], feet = footwork(k.doc.state, o as any, clip), g = gaitOf(k.doc.state, o as any, clip)!
     assert.ok(feet.length >= 4 && feet.every((f) => f.pinned && f.slides < 3e-4), `${name}: ${JSON.stringify(feet)}`)
     for (const t of g.treads.values()) near(t.long, down, 1e-6, `${name}: lo que pisa cada pie`)
@@ -333,6 +333,41 @@ test("con cuatro patas anda y trota, cada pata cuando le toca", () => {
   const g = (clip: string) => gaitOf(k.doc.state, rigOf(k) as any, rigOf(k).rig.clips[clip])!.treads, gap = (a: number, b: number) => { const d = Math.abs(a - b) % 1; return Math.min(d, 1 - d) }
   near(gap(g("trotar").get("mano.l")!.from, g("trotar").get("pie.r")!.from), 0, 1e-6, "trotando, en diagonal")
   near(gap(g("andar").get("mano.l")!.from, g("andar").get("pie.l")!.from), 0.25, 1e-6, "andando, una detrás de otra")
+})
+
+/** Un perro de 62 cm a la cruz, con su paletilla y con el muslo por encima de las dos partes que doblan la pata de atrás. */
+const DOG = [
+  { name: "cadera", parent: null, head: [0, 0.3, 0.58], tail: [0, 0.16, 0.58] }, { name: "lomo", parent: "cadera", head: [0, 0.16, 0.58], tail: [0, -0.04, 0.57] }, { name: "pecho", parent: "lomo", head: [0, -0.04, 0.57], tail: [0, -0.28, 0.57] },
+  { name: "cuello", parent: "pecho", head: [0, -0.28, 0.58], tail: [0, -0.42, 0.74] }, { name: "cabeza", parent: "cuello", head: [0, -0.42, 0.74], tail: [0, -0.63, 0.71] }, { name: "cola", parent: "cadera", head: [0, 0.31, 0.58], tail: [0, 0.5, 0.48] },
+  ...([[1, "l"], [-1, "r"]] as const).flatMap(([s, x]) => [
+    { name: `escapula.${x}`, parent: "pecho", head: [0.05 * s, -0.24, 0.6], tail: [0.07 * s, -0.33, 0.44] }, { name: `brazo.${x}`, parent: `escapula.${x}`, head: [0.07 * s, -0.33, 0.44], tail: [0.075 * s, -0.22, 0.31] },
+    { name: `antebrazo.${x}`, parent: `brazo.${x}`, head: [0.075 * s, -0.22, 0.31], tail: [0.075 * s, -0.235, 0.09] }, { name: `mano.${x}`, parent: `antebrazo.${x}`, head: [0.075 * s, -0.235, 0.09], tail: [0.075 * s, -0.285, 0.02] },
+    { name: `muslo.${x}`, parent: "cadera", head: [0.055 * s, 0.27, 0.54], tail: [0.075 * s, 0.2, 0.34] }, { name: `pierna.${x}`, parent: `muslo.${x}`, head: [0.075 * s, 0.2, 0.34], tail: [0.07 * s, 0.35, 0.17] },
+    { name: `cana.${x}`, parent: `pierna.${x}`, head: [0.07 * s, 0.35, 0.17], tail: [0.07 * s, 0.31, 0.045] }, { name: `pie.${x}`, parent: `cana.${x}`, head: [0.07 * s, 0.31, 0.045], tail: [0.07 * s, 0.25, 0.015] },
+  ]),
+]
+test("un perro anda, trota y galopa: la zancada que le toca a cada velocidad, sin que ninguna pata resbale, y al galopar vuela dos veces y encoge el lomo", () => {
+  const k = fresh()
+  run(k, { op: "rig.create", name: "can", bones: DOG }, ...([[0.07, 0.27, "pie.l"], [-0.07, 0.27, "pie.r"], [0.075, -0.265, "mano.l"], [-0.075, -0.265, "mano.r"]] as const).flatMap(([x, y, bone]) => [{ op: "mesh.box", name: `pata ${bone}`, size: [0.05, 0.08, 0.03], at: [x, y, 0.015] }, { op: "rig.bind", target: `pata-${bone}`, rig: "can", mode: "rigid", bone }]))
+  const h = 0.55
+  for (const [kind, speed, clip, beats] of [["walk", undefined, "andar", 0], ["run", undefined, "trotar", 0], ["run", 5.5, "galopar", 2]] as const) {
+    const r = run(k, { op: "anim.gait", target: "can", kind, ...(speed ? { speed } : {}) }).results[0], o = rigOf(k, "can") as any, c = o.rig.clips[clip], F = r.speed ** 2 / (9.81 * h)
+    assert.equal(r.clip, clip)
+    // Alexander (1983): la vuelta entera, en alturas de la cadera
+    near((2 * r.step) / h, F < 2 ? 2.4 * F ** 0.34 : 1.9 * F ** 0.4, 0.12, `${clip}, la zancada`)
+    const feet = footwork(k.doc.state, o, c)
+    assert.ok(feet.length >= 4 && feet.every((f) => f.pinned && f.slides < 2e-3), `${clip}: ${JSON.stringify(feet)}`)
+    // Los ratos en que no pisa ninguna
+    const treads = [...gaitOf(k.doc.state, o, c)!.treads.values()], up = Array.from({ length: 200 }, (_, i) => !treads.some((t) => (((i / 200 - t.from) % 1) + 1) % 1 < t.long)), flights = up.filter((v, i) => v && !up[(i + 199) % 200]).length
+    assert.ok(clip === "trotar" ? flights === 2 : flights === beats, `${clip}: ${flights} vuelos`)
+    // Lo que se mueve el muslo, y lo que se dobla el lomo: solo al galopar
+    const J = Array.from({ length: 24 }, (_, i) => evalPose(o.rig.bones, playPose(o.rig, c, (c.duration * i) / 24))), at = (n: string): number => J[0]!.index.get(n)!, deg = J.map((j) => (Math.atan2(j.tail[at("muslo.l")]![1] - j.head[at("muslo.l")]![1], -(j.tail[at("muslo.l")]![2] - j.head[at("muslo.l")]![2])) * 180) / Math.PI), slant = (j: (typeof J)[0], n: string): number => { const d = v3.sub(j.tail[at(n)]!, j.head[at(n)]!); return (Math.atan2(d[2], -d[1]) * 180) / Math.PI }, back = J.map((j) => slant(j, "cadera") - slant(j, "pecho"))
+    assert.ok(Math.max(...deg) - Math.min(...deg) > (kind === "walk" ? 18 : 30), `${clip}: el muslo abre ${Math.max(...deg) - Math.min(...deg)}`)
+    const give = Math.max(...back) - Math.min(...back)
+    assert.ok(clip === "galopar" ? give > 30 && give < 60 : give < 4, `${clip}: el lomo se dobla ${give}`)
+    run(k, { op: "anim.play", target: "can", clip })
+    for (let i = 0; i < 24; i++) { const s = stateAtTime(k.doc.state, 3 * c.duration + (c.duration * i) / 24), low = Math.min(...[...s.objects.values()].filter((x) => x.skin).map((x) => worldBox(s, x).min[2])); assert.ok(low > -2e-3 && (up[Math.round((200 * i) / 24)] || low < 4e-3), `${clip}, en ${i}/24 la pata más baja va a ${low}`) }
+  }
 })
 
 // ------------------------------------------------------------------ línea de tiempo

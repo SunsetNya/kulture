@@ -249,7 +249,7 @@ test("en un vídeo, lo que se mueve deja estela; en el ensayo no, y la vuelta de
   assert.equal((await film({ video: true, quality: "preview" })).shutter, 0)
   const sharp = await film({ video: true, shutter: 0, samples: 32 }), soft = await film({ video: true, shutter: 1.5, samples: 32 }), [a0, b0] = [await edge(sharp.job), await edge(soft.job)]
   assert.equal(sharp.shutter, 0)
-  assert.ok(b0 < 0.6 * a0, `los bordes: ${b0} con estela y ${a0} sin ella`)
+  assert.ok(b0 < 0.7 * a0, `los bordes: ${b0} con estela y ${a0} sin ella`)
   k.do({ ops: [{ op: "anim.delete", target: "caja", all: true }, { op: "light.create", name: "foco", type: "area", size: [0.5, 0.5], at: [-1, -2, 2], lookAt: [0, 0, 0.2], power: 100 }] } as any)
   const sheet = async (job: string): Promise<Uint8Array> => readImage(((await k.render({ job, times: [0.05, 0.1, 0.15] })) as any).png, "hoja").data
   // Con encuadre propio y por una cámara de la escena

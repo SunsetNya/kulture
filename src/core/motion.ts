@@ -852,7 +852,7 @@ export function motionEnd(o: Animated): number {
 function clocked(text: string | undefined, end: number): number {
   if (!text || !(end > 0) || end >= FOREVER) return end
   try {
-    const f = formulaOf(text), none = (): null => null, at = (t: number): number => Number(f.exec({ t, me: "", value: t, of: f, world: none, center: none, bone: none, bend: none, get: () => undefined, mark: none }))
+    const f = formulaOf(text), none = (): null => null, at = (t: number): number => Number(f.exec({ t, me: "", value: t, of: f, world: none, center: none, bone: none, bend: none, get: () => undefined, mark: none, hear: none }))
     if (f.refs.length || !f.timed) return end
     const step = end / 240, most = Math.min(FOREVER, end * 100)
     let t = 0

@@ -3,7 +3,7 @@
 // articulación 60° y se mira cuánto se estira o se aplasta la malla y si alguna cara se da la vuelta (un pliegue).
 
 import { type Vec3, type Mat4, m4, rv, r3 } from "../math/vec.ts"
-import { type State, type Obj, getObject, getMeshObject, worldMatrix, restMesh } from "../core/doc.ts"
+import { flexed, type State, type Obj, getObject, getMeshObject, worldMatrix, restMesh } from "../core/doc.ts"
 import { KultureError, suggest } from "../core/errors.ts"
 import { type Skin, evalPose, skinMatrices, vertexMatrices, qaxis, boneLength } from "../rig/rig.ts"
 import { isRestBone, skinnedBy } from "../rig/bind.ts"
@@ -136,7 +136,7 @@ export function askSkin(state: State, q: Record<string, any>) {
       const b = bones[bi]
       if (b.parent === null || !dists[bi].length || (limit && !limit.includes(b.name))) continue
       const mats = skinMatrices(bones, { [b.name]: { q: qaxis([1, 0, 0], 60) } })
-      const L = vertexMatrices({ ...sk, mats } as Skin)
+      const L = vertexMatrices(flexed({ ...o, skin: { ...sk, mats } as Skin })!)
       const P = new Float64Array(nv * 3)
       for (let v = 0; v < nv; v++) {
         const x = mesh.P[v * 3], y = mesh.P[v * 3 + 1], z = mesh.P[v * 3 + 2], k = v * 12

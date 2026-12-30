@@ -4,6 +4,8 @@
 // Lo que cambia el documento va por turnos: cada cambio se hace sobre el anterior ya guardado. Lo que solo mira no espera a nadie,
 // salvo a los cambios que haya pedido antes el mismo agente: quien pide un cambio y detrás una imagen ve el cambio.
 
+import type { Gaze } from "../core/gaze.ts"
+import type { Glimpse } from "../render/live.ts"
 import { statSync } from "node:fs"
 import { Document, type State, weightOf } from "../core/doc.ts"
 import { tidySoon } from "../core/manners.ts"
@@ -199,6 +201,13 @@ export class Desk {
         this.diary.settledOne(found.dir)
         return made
       })
+    if (action === "capture") {
+      // La ligera y su ropa son cambios como los de `do`; al ayudante solo le tocan las imágenes
+      const first = k.captureFirst(req), made = first && (await this.done({ agent, ...first })), asked = first ? k.captureNext(req, made!) : req
+      await this.after(agent)
+      const { value } = await this.helpers.run({ action: "capture", data: { req: asked, ...this.lent() }, doc: { state: k.doc.state } })
+      return k.captureDone(value.answer, await this.done({ agent, ...value.dress }), made)
+    }
     await this.after(agent)
     const warnings = action === "save" ? k.strange(k.saveAt(req)) : [], { doc } = k, { head, state } = doc, own = action === "save" && !req.file ? k.homes.get(doc)?.file : undefined, { value } = await this.helpers.run({ action: "io", data: { req: own ? { ...req, file: own } : req, ...this.lent() }, doc: { state } })
     // Lo guardado es lo que había al pedirlo, aunque ya se haya seguido
@@ -272,6 +281,12 @@ export class Desk {
     const state = await this.seen({ seq, doc, file })
     const { value } = await this.helpers.run({ action: sound ? "hear" : "film", data: { fps }, doc: { state }, light: true })
     return value && buffer(value)
+  }
+
+  /** Lo que se está mirando, con la luz de verdad. null: hay un render en marcha, o ya se ha pedido desde otro sitio. */
+  async live(gaze: Gaze, of: { seq?: number; doc?: number; file?: string }): Promise<Glimpse | null> {
+    const state = await this.seen(of)
+    return (await this.helpers.paint({ action: "live", data: { gaze, ...this.lent() }, doc: { state } })).value
   }
 
   /** `last`: ya no se pedirá a más tamaño. */

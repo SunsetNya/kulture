@@ -2,15 +2,16 @@
 // faldones de un abrigo, una melena) no cuenta: nadie se sienta más alto por llevar falda. Se distingue en que va atado a un hueso que le queda lejos
 // habiendo otro más cerca, o en que hay otra capa del cuerpo mucho más adentro. Se mira una vez por personaje; posarlo después son milésimas.
 
+import { type Shared, withMidways } from "./midway.ts"
 import { type Mat4, type Vec3, m4, v3 } from "../math/vec.ts"
-import { type Obj, type State, isShown, neutralMesh } from "../core/doc.ts"
+import { type Obj, type State, isShown, midwaysOf, neutralMesh } from "../core/doc.ts"
 import type { PolyMesh } from "../mesh/mesh.ts"
 import { skinnedBy } from "./bind.ts"
 import type { Body } from "./gait.ts"
 import { type Pose, type RigDef, skinMatrices, tall } from "./rig.ts"
 
 /** Puntos en reposo, en el espacio del esqueleto, con sus cuatro huesos y sus pesos. */
-export type Bulk = { readonly n: number; readonly P: Float64Array; readonly idx: Uint16Array; readonly w: Float32Array; /** Las mallas que le cuelgan del tronco sin doblarse con las piernas: una falda atada a la cadera. */ readonly drapes: readonly string[] }
+export type Bulk = { readonly n: number; readonly P: Float64Array; readonly idx: Uint16Array; readonly w: Float32Array; /** Cómo se doblan de verdad (rig/midway.ts): sus pesos entre huesos y pasos, y de qué punto a qué punto va cada malla. */ readonly flex: { readonly idx: Uint16Array; readonly w: Float32Array; readonly runs: readonly { readonly from: number; readonly to: number; readonly of: Shared | null }[] }; /** Las mallas que le cuelgan del tronco sin doblarse con las piernas: una falda atada a la cadera. */ readonly drapes: readonly string[] }
 /** Puntos que se miran como mucho: de una malla muy fina, uno de cada tantos. */
 const MOST = 24000, RINGS = 6, SECTORS = 12
 
@@ -27,7 +28,7 @@ export function bulkOf(state: State, o: Obj & { rig: RigDef }, body: Body): Bulk
   const { bones } = o.rig, meshes = skinnedBy(state, o.id).filter((m) => m.skin && isShown(state, m) && !m.tags.includes("strands")), of = meshes.flatMap((m) => [m.mesh, m.modifiers, m.skin!.w, m.skin!.idx]), hit = known.get(bones)
   if (hit && hit.of.length === of.length && hit.of.every((x, i) => x === of[i])) return hit.out
   const size = tall(o.rig), index = new Map(bones.map((b, i) => [b.name, i])), main = [body.root, ...body.spine, ...body.neck, ...[...body.legs, ...body.arms].flatMap((l) => [l.top, l.low, ...(l.end ? [l.end] : [])])].map((n) => bones[index.get(n)!])
-  const all = meshes.map((m) => ({ mesh: neutralMesh(m), skin: m.skin! })).filter((x) => x.skin.n === x.mesh.nv), step = Math.max(1, Math.ceil(all.reduce((s, x) => s + x.mesh.nv, 0) / MOST))
+  const all = meshes.map((m) => ({ mesh: neutralMesh(m), skin: m.skin!, of: m.skin!.mode === "rigid" ? null : midwaysOf(m) })).filter((x) => x.skin.n === x.mesh.nv), step = Math.max(1, Math.ceil(all.reduce((s, x) => s + x.mesh.nv, 0) / MOST))
   // Lo que hay de un punto al eje de un hueso: a mano, que son miles de puntos por veinte huesos
   const axes = (list: readonly { head: Vec3; tail: Vec3 }[]): Float64Array => Float64Array.from(list.flatMap(({ head, tail }) => { const d = v3.sub(tail, head); return [...head, ...d, v3.dot(d, d) || 1] })), A = axes(main), B = axes(bones), off: Vec3 = [0, 0, 0]
   let along = 0
@@ -66,16 +67,27 @@ export function bulkOf(state: State, o: Obj & { rig: RigDef }, body: Body): Bulk
   const inner = new Map<number, [shell: number, d: number][]>()
   for (const s of spots) if (!hangs(s)) { const l = inner.get(s.bin), mine = l?.find((x) => x[0] === s.shell); if (!l) inner.set(s.bin, [[s.shell, s.d]]); else if (!mine) l.push([s.shell, s.d]); else if (s.d < mine[1]) mine[1] = s.d }
   for (const s of spots) if (inner.get(s.bin)?.some(([shell, d]) => shell !== s.shell && s.d > 1.5 * d + 0.012 * size)) tally.get(s.shell)!.loose++
-  const kept = spots.filter((s) => !hangs(s) && tally.get(s.shell)!.loose <= 0.25 * tally.get(s.shell)!.n), drapes = meshes.filter((m) => { const k = all.findIndex((x) => x.skin === m.skin), mine = spots.filter((s) => s.sk === k); return mine.filter((s) => s.far && s.low).length > 0.15 * mine.length }).map((m) => m.id), out: Bulk = { n: kept.length, P: new Float64Array(kept.length * 3), idx: new Uint16Array(kept.length * 4), w: new Float32Array(kept.length * 4), drapes }
+  const runs: { sk: number; from: number; to: number; of: Shared | null }[] = []
+  const kept = spots.filter((s) => !hangs(s) && tally.get(s.shell)!.loose <= 0.25 * tally.get(s.shell)!.n), drapes = meshes.filter((m) => { const k = all.findIndex((x) => x.skin === m.skin), mine = spots.filter((s) => s.sk === k); return mine.filter((s) => s.far && s.low).length > 0.15 * mine.length }).map((m) => m.id), out: Bulk = { n: kept.length, P: new Float64Array(kept.length * 3), idx: new Uint16Array(kept.length * 4), w: new Float32Array(kept.length * 4), flex: { idx: new Uint16Array(kept.length * 4), w: new Float32Array(kept.length * 4), runs }, drapes }
   for (const [i, { p, sk, v }] of kept.entries()) { out.P.set(p, i * 3); for (let j = 0; j < 4; j++) (out.idx[i * 4 + j] = all[sk].skin.idx[v * 4 + j]), (out.w[i * 4 + j] = all[sk].skin.w[v * 4 + j]) }
+  kept.forEach(({ sk, v }, i) => {
+    const from = all[sk].of ?? all[sk].skin
+    for (let j = 0; j < 4; j++) (out.flex.idx[i * 4 + j] = from.idx[v * 4 + j]), (out.flex.w[i * 4 + j] = from.w[v * 4 + j])
+    const run = runs.at(-1)
+    if (run?.sk === sk) run.to = i + 1
+    else runs.push({ sk, from: i, to: i + 1, of: all[sk].of })
+  })
   known.set(bones, { of, out })
   return out
 }
 
 /** Los puntos de un cuerpo en una pose, en su espacio. */
-export function bulkAt({ n, P, idx, w }: Bulk, { bones }: RigDef, pose: Pose): Float64Array {
-  const M = skinMatrices(bones, pose), out = new Float64Array(n * 3)
-  for (let v = 0; v < n; v++) {
+export function bulkAt({ n, P, flex: { idx, w, runs } }: Bulk, { bones }: RigDef, pose: Pose): Float64Array {
+  const plain = skinMatrices(bones, pose), out = new Float64Array(n * 3), full = new Map<Shared, Float32Array>()
+  for (const { from, to, of } of runs) {
+  let M = plain
+  if (of) { M = full.get(of) ?? withMidways(plain, of.bones, of.mid); full.set(of, M) }
+  for (let v = from; v < to; v++) {
     const x = P[v * 3], y = P[v * 3 + 1], z = P[v * 3 + 2]
     let a = 0, b = 0, c = 0, sum = 0
     for (let j = v * 4; j < v * 4 + 4; j++) {
@@ -89,6 +101,7 @@ export function bulkAt({ n, P, idx, w }: Bulk, { bones }: RigDef, pose: Pose): F
     out[v * 3] = sum > 0 ? a / sum : x
     out[v * 3 + 1] = sum > 0 ? b / sum : y
     out[v * 3 + 2] = sum > 0 ? c / sum : z
+  }
   }
   return out
 }

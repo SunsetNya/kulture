@@ -17,7 +17,7 @@ import { type Geometry, compile, shaderText } from "./shaders.ts"
 import { ADAPT_STRIDE, Judge } from "./clean.ts"
 import { Waves, canWave, warmUpWaves } from "./waves.ts"
 
-const FILES = ["oct", "scene", "sampler", "photo", "texture", "bsdf", "motion", "soup", "lamps", "lights", "face", "bvh", "haze", "emitters", "strike", "path", "turn"]
+const FILES = ["oct", "lens", "scene", "sampler", "photo", "texture", "bsdf", "motion", "soup", "lamps", "lights", "face", "bvh", "haze", "emitters", "strike", "path", "turn"]
 const filesFor = (parts: "passes" | "groups" | null): string[] => [...FILES, parts ?? "passes-none"]
 /** Números por píxel en la película de la GPU (FILM_STRIDE en path.wgsl). */
 export const FILM_STRIDE = 25

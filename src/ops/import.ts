@@ -58,6 +58,8 @@ defineOp({
   run(tx, p) {
     // Un dibujo se abre con su propia orden, que sabe de grosores
     if (/\.svg$/i.test(p.file)) { const { file, name, at, on, anchor, rotate, size, parent, material, join } = p, { out } = runOp(tx, tx.state, Object.fromEntries(Object.entries({ op: "mesh.svg", file, name, at, on, anchor, rotate, size, parent, material, join }).filter(([, v]) => v !== undefined)) as { op: string }, "mesh.svg", new Set()); return out }
+    // Lo que flota, también: de sus densidades y sus fotogramas sabe volume.load
+    if (/\.vdb$/i.test(p.file)) { const { file, name, at, up, still } = p; return runOp(tx, tx.state, Object.fromEntries(Object.entries({ op: "volume.load", file, name, at, up, still, size: typeof p.size === "number" ? p.size : undefined }).filter(([, v]) => v !== undefined)) as { op: string }, "volume.load", new Set()).out }
     const found = findModel(p.file, MODEL_FILES), model = gathered(modelLater().readModel(found.file, found.root, { up: p.up, still: p.still, cameras: p.cameras, lights: p.lights, variant: p.variant, dot: p.points }), p.join), name = p.name ?? found.name
     if (p.material) tx.material(p.material)
     if (model.guess && !p.units && p.size === undefined) tx.warnings.push(model.guess)
@@ -89,7 +91,7 @@ defineOp({
     const rigs = model.rigs ?? [], moving = !!model.tree?.some((n) => n.node !== undefined)
     const strands = (model.strands ?? []).flatMap(({ name, lines, matrix }) => lines.map((l, i) => ({ name: lines.length > 1 ? `${name}-${i + 1}` : name, closed: l.closed, points: l.points.map((q) => v3.scale(m4.point(matrix, q), scale)) }))), lone = strands.length === 1 && !model.parts.length && !rigs.length
     const strung = (name: string, { points, closed }: (typeof strands)[number], place: object): string => { const id = tx.add({ name, curve: { points, closed }, tags: ["import"], ...place }).id; made.push(id); return id }
-    const whole = !rigs.length && !strands.length && (p.join || (model.parts.length === 1 && !moving && !model.tree?.some((n) => n.camera || n.light))), S0 = m4.scaling([scale, scale, scale]), shared = new Map<string, { mesh: PolyMesh; uv: Float32Array | null; slots: number[]; sheets?: Obj["sheets"]; morphs?: Obj["morphs"] }>(), made: string[] = []
+    const whole = !rigs.length && !strands.length && (p.join || (model.parts.length === 1 && !model.parts[0].modifiers?.length && !moving && !model.tree?.some((n) => n.camera || n.light))), S0 = m4.scaling([scale, scale, scale]), shared = new Map<string, { mesh: PolyMesh; uv: Float32Array | null; slots: number[]; sheets?: Obj["sheets"]; morphs?: Obj["morphs"] }>(), made: string[] = []
     const add = (q: ModelPart, bake: Mat4, place: { t?: Vec3; r?: Vec3; s?: Vec3; parent?: string | null; visible?: boolean }): Obj => {
       const key = `${meshId(q.mesh)}|${bake.map((v) => v.toPrecision(7)).join()}|${q.tint ? q.tint.name : ""}`
       let own = shared.get(key)
@@ -141,7 +143,7 @@ defineOp({
           // Mira hacia el modelo: a la altura por donde pasa de su centro
           const eye = v3.scale(at.t, scale), ray = v3.norm(m4.dir(n.matrix, [0, 0, -1])), away = v3.dot(v3.sub(v3.scale(v3.add(lo, hi), scale / 2), eye), ray), aim = v3.add(eye, v3.scale(ray, away > 0 ? away : 1))
           const { per: _p, ...light } = n.light ?? { per: 1 }
-          const o = tx.add({ name: n.name, ...put, tags: ["import"], ...(n.camera ? { kind: "camera", camera: { ...DEFAULT_CAMERA, aim, ...("yfov" in n.camera ? { lens: lens(n.camera.yfov) } : { ortho: n.camera.ortho * scale }) } } : { kind: "light", light: { ...DEFAULT_LIGHT, ...light, power: power(n.light!, n.light!.power), aim } }) })
+          const o = tx.add({ name: n.name, ...put, tags: ["import"], ...(n.camera ? { kind: "camera", camera: { ...DEFAULT_CAMERA, aim, ...("yfov" in n.camera ? { lens: lens(n.camera.yfov) } : "lens" in n.camera ? n.camera : { ortho: n.camera.ortho * scale }) } } : { kind: "light", light: { ...DEFAULT_LIGHT, ...light, power: power(n.light!, n.light!.power), aim } }) })
           return void ids.push(o.id)
         }
         if (n.part === null) return void ids.push(tx.add({ name: n.name, kind: "empty", ...put, tags: ["import"] }).id)
@@ -149,6 +151,14 @@ defineOp({
         // la malla de la primera y llevan el suyo en la escala
         const like = at.size && uses.get(kin(i)), twin = like && like.length >= MANY && !holders.has(i) ? places[like[0]].size! : null
         ids.push(add(model.parts[n.part], m4.mul(S0, twin ? m4.scaling(twin) : at.bake), { ...put, ...(twin ? { s: at.size!.map((v, k) => v / twin[k]).map((v) => (Math.abs(v - 1) < 1e-6 ? 1 : v)) as Vec3 } : {}) }).id)
+      })
+      // Los cambios vivos, cuando ya están todas: una resta necesita la pieza que resta
+      tree.forEach((n, i) => {
+        for (const { params, tool } of n.part === null ? [] : model.parts[n.part].modifiers ?? []) {
+          const by = tool === undefined ? -1 : tree.findIndex((x) => x.key === tool)
+          if (tool !== undefined && by < 0) { tx.warnings.push(`"${ids[i]}" se cortaba con una pieza que no ha entrado: queda sin cortar.`); continue }
+          try { runOp(tx, tx.state, { op: "modifier.add", target: ids[i], ...Object.fromEntries(Object.entries(params).filter(([, v]) => v !== undefined)), ...(by >= 0 ? { tool: ids[by] } : {}) }, "object.import") } catch (e) { if (!(e instanceof KultureError)) throw e; tx.warnings.push(`"${ids[i]}" entra sin su modificador ${String(params.type)}: ${e.message}`) }
+        }
       })
       // Lo que en el archivo cuelga de otra pieza, también aquí: al mover la puerta va detrás el pomo
       tree.forEach((n, i) => n.parent >= 0 && tx.obj(ids[i]).parent !== ids[n.parent] && reparent(tx, ids[i], ids[n.parent]))
@@ -158,8 +168,8 @@ defineOp({
         if (skin && "bone" in skin) tx.update(ids[i], { skin: computeSkin(tx.state, tx.obj(ids[i]), tx.obj(bodies[skin.rig].id), "rigid", skin.bone) })
         if (n.node === undefined || !model.takes) return
         // Sus sitios vienen en el espacio del nodo del que cuelga en el archivo, y sin el tamaño, que aquí va en la malla
-        const inner = (j: number): Mat4 => { const m = tree[j], u = m.part === null ? undefined : uses.get(kin(j)); return u && u.length >= MANY && !holders.has(j) && places[j].size ? m4.scaling(places[u[0]].size!) : places[j].bake }
-        const turned = n.camera || n.light ? gltfRig().UP : inner(i), frame = m4.mul(m4.mul(S0, n.parent < 0 ? m4.identity() : inner(n.parent)), model.between!(i, n.parent)), post = n.camera || n.light ? m4.mul(turned, m4.invert(S0)) : m4.invert(m4.mul(S0, turned))
+        const inner = (j: number): Mat4 => { const m = tree[j], u = m.bake ? undefined : m.part === null ? undefined : uses.get(kin(j)); return u && u.length >= MANY && !holders.has(j) && places[j].size ? m4.scaling(places[u[0]].size!) : m.bake ?? places[j].bake }
+        const turned = n.camera || n.light ? (model.upright ? m4.identity() : gltfRig().UP) : inner(i), frame = m4.mul(m4.mul(S0, n.parent < 0 ? m4.identity() : inner(n.parent)), model.between!(i, n.parent)), post = n.camera || n.light ? m4.mul(turned, m4.invert(S0)) : m4.invert(m4.mul(S0, turned))
         const clips = model.takes(n.node, frame, post, n.part === null ? [] : Object.keys(model.parts[n.part].morphs?.keys ?? {}), { lens, power })
         // De las que trae cada cosa suena la suya primera: hay programas que ponen lo que hace cada una en una animación aparte
         if (Object.keys(clips).length) tx.update(ids[i], { motion: { clips } as Motion })

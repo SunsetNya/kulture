@@ -3,6 +3,7 @@
 // vuelve. Cada muelle tira hacia el sitio de la animación y no hacia donde vaya el hueso de encima: si no, cada uno agrandaría el vaivén del
 // anterior y la punta daría latigazos. Como en la postura de partida ya cuelga con su peso, de la gravedad solo cuenta lo que cambia.
 
+import type { Field } from "../core/force.ts"
 import { type Mat4, type Vec3, m4, v3 } from "../math/vec.ts"
 import { type Bone, type Pose, type Quat, QI, evalPose, qbetween, qconj, qmul, qnorm, qrot } from "./rig.ts"
 import { type Flesh, pushedOut } from "./flesh.ts"
@@ -21,11 +22,13 @@ export type Swing = {
 export type Moment = { readonly pose: Pose; readonly world: Mat4 }
 
 const SUB = 8
+/** Lo que se lleva el aire a algo ligero que cuelga: a cuánto lo acelera por cada m/s que va más deprisa que él, 1/s. */
+const CATCH = 3, PUSH = new Float64Array(3), AIR = new Float64Array(3)
 /**
  * Lo que hay que girar cada hueso de `chain` (los de arriba, antes) en cada instante, encima de lo que diga su pose. `at(k)`: el instante número k, cada
  * `dt` segundos; antes del primero, todo llevaba un rato quieto. `flesh`: el cuerpo que no se atraviesa.
  */
-export function swing(bones: readonly Bone[], chain: readonly string[], count: number, dt: number, at: (k: number) => Moment, how: Swing, flesh: Flesh | null = null): { deltas: Map<string, Quat>[]; most: number } {
+export function swing(bones: readonly Bone[], chain: readonly string[], count: number, dt: number, at: (k: number) => Moment, how: Swing, flesh: Flesh | null = null, field: Field | null = null): { deltas: Map<string, Quat>[]; most: number } {
   const index = new Map(bones.map((b, i) => [b.name, i])), list = chain.map((n) => index.get(n)!), mine = new Map(list.map((i, k) => [i, k])), up = list.map((i) => { const p = bones[i].parent; return p === null ? -1 : mine.get(index.get(p)!) ?? -1 }), rests = evalPose(bones, {}), h = dt / SUB, top = Math.cos((how.limit * Math.PI) / 180), out: Map<string, Quat>[] = []
   // A qué altura de la cuerda está cada uno, y de cuántos es
   const deep = up.map(() => 0)
@@ -43,12 +46,21 @@ export function swing(bones: readonly Bone[], chain: readonly string[], count: n
   for (let k = 0; k < count; k++) {
     const now = at(k)
     for (let s = 1; s <= SUB; s++) {
+      field?.at((k - 1 + s / SUB) * dt)
       const u = s / SUB, to = placed(k === 0 ? now : { pose: between(last.pose, now.pose, u), world: mixed(last.world, now.world, u) }), was = X.slice()
       const from = (i: number): Vec3 => (up[i] < 0 ? to.head[i] : v3.add(X[up[i]], v3.sub(to.head[i], to.tail[up[i]]))), long = (i: number): number => v3.dist(to.head[i], to.tail[i])
       for (let i = 0; i < list.length; i++) {
         // El freno lleva a cada punto hacia la velocidad que tendría si fuera pegado al cuerpo
         const body = v3.scale(v3.sub(to.tail[i], goal.tail[i]), 1 / h), a = v3.add(v3.scale(v3.sub(to.tail[i], X[i]), w2[i]), to.hang[i])
         V[i] = v3.add(V[i], v3.scale(a, h))
+        // Las fuerzas de la escena: lo que pesa poco lo lleva el aire
+        if (field) {
+          PUSH.fill(0); AIR.fill(0)
+          if (field.pulls) field.pull(X[i][0], X[i][1], X[i][2], PUSH)
+          if (field.airy) { field.air(X[i][0], X[i][1], X[i][2], AIR); const near = 0.35 + (0.65 * (deep[i] + 1)) / longest, k = CATCH * near * (1 - Math.exp(-Math.hypot(AIR[0], AIR[1], AIR[2]) / 3)); for (let c = 0; c < 3; c++) PUSH[c] += (AIR[c] - V[i][c]) * k }
+          V[i] = v3.add(V[i], [PUSH[0] * h, PUSH[1] * h, PUSH[2] * h])
+          if (field.thicks) V[i] = v3.scale(V[i], Math.exp(-field.thick(X[i][0], X[i][1], X[i][2]) * h))
+        }
         V[i] = v3.add(V[i], v3.scale(v3.sub(body, V[i]), slow))
         X[i] = v3.add(X[i], v3.scale(V[i], h))
       }
@@ -58,7 +70,7 @@ export function swing(bones: readonly Bone[], chain: readonly string[], count: n
       const clear = (i: number): void => {
         if (!flesh) return
         for (let c = looks[i]; c > 0; c--) {
-          const u = c / looks[i], a = from(i), r = pushedOut(flesh, to.own, i, m4.point(to.back!, v3.lerp(a, X[i], u)))
+          const u = c / looks[i], a = from(i), r = pushedOut(flesh, to.own, i, m4.point(to.back!, v3.lerp(a, X[i], u)), u)
           if (!r) continue
           const d = v3.sub(m4.point(to.W, r.p), v3.lerp(a, X[i], u)), n = v3.norm(m4.dir(to.W, r.n)), free = up[i] >= 0, k = free ? 1 / (u * u + (1 - u) * (1 - u)) : 1 / Math.max(u, 0.3)
           shift(i, v3.scale(d, free ? k * u : k), n)

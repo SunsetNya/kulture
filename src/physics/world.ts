@@ -10,6 +10,7 @@
 //   · Lo hundido se saca moviendo la postura, nunca dando velocidad: empujar es lo que hace botar a las pilas.
 // Al final, un pulido separa lo poco que quede. Todo es determinista: mismos datos, misma pila.
 
+import { AIR_WEIGHT, type Field } from "../core/force.ts"
 import { hypot } from "../math/vec.ts"
 import type { Box, Vec3 } from "../math/vec.ts"
 import type { Joints } from "./joints.ts"
@@ -30,6 +31,8 @@ export type BodyInit = {
   fixed?: boolean
   /** Cuántas veces más denso que lo demás. */
   density?: number
+  /** Las fuerzas de la escena que nota (core/force.ts). */
+  field?: Field | null
 }
 /**
  * Algo que no se mueve: qué ocupa, y cómo sacar su forma alrededor de una caja con puntos cada `step` (null si ahí no
@@ -55,6 +58,8 @@ const SUB = 4
  * cuerpo (55 y 56).
  */
 const ST = 57
+/** Las masas van a mil kilos por metro cúbico, y casi nada pesa eso: para saber cuánto lo mueve el aire, un mueble o una caja, con sus huecos, un cuarto. */
+const PLAIN = 0.25
 /** Resistencia a rodar, por cada unidad de rozamiento: una fruta o un tronco no ruedan como una bola de billar. */
 const ROLL = 0.15
 
@@ -158,6 +163,10 @@ export class World {
   readonly joints: Joints
   /** Cuánto aprieta cada cuerpo contra lo que toca, por el radio con el que rodaría. */
   private roll: Float64Array
+  /** De cada cuerpo, las fuerzas que nota; y lo que le hacen en este paso: aceleración, giro y cuánto lo frenan. */
+  private readonly fields: (Field | null)[] = []
+  private feels = false
+  private readonly gusts: Float64Array
 
   constructor(o: WorldOptions) {
     const n = (this.cap = Math.max(1, o.capacity)) + 1
@@ -193,6 +202,7 @@ export class World {
     this.roll = new Float64Array(n)
     this.oldV = new Float64Array(n * 6)
     this.dirV = new Float64Array(n * 6)
+    this.gusts = new Float64Array(n * 7)
     this.fixed[this.world] = 1
     this.Q[this.world * 4 + 3] = 1
     this.turn(this.world)
@@ -205,6 +215,7 @@ export class World {
     this.dress(i, b.shape)
     this.fixed[i] = b.fixed ? 1 : 0
     this.dense[i] = b.density ?? 1
+    if (b.field) (this.fields[i] = b.field), (this.feels = true)
     this.X.set(b.at, i * 3)
     this.Q.set(b.q ?? [0, 0, 0, 1], i * 4)
     this.V.set(b.v ?? [0, 0, 0], i * 3)
@@ -245,6 +256,7 @@ export class World {
    * a lo que toque aquello, tantos más allá cuanto más fuerte venga.
    */
   private rouse(dt: number): void {
+    if (this.feels) for (let i = 0; i < this.n; i++) if (this.asleep[i] && this.stirred(i)) this.pin(i, false)
     if (!this.asleep.includes(1)) return
     const B = this.box, stir = 0.1 * Math.sqrt(this.gravity * this.small), list: [number, number][] = []
     for (let j = 0; j < this.n; j++) {
@@ -263,6 +275,49 @@ export class World {
       if (far > 0) for (const p of this.pairs.values()) if (p.n && (p.a === i || p.b === i)) list.push([p.a === i ? p.b : p.a, far - 1])
     }
   }
+  /** ¿Lo mueve ahora alguna fuerza de la escena? Con una que apenas se nota, algo quieto sigue dormido. */
+  private stirred(i: number): boolean {
+    const f = this.fields[i]
+    if (!f) return false
+    const o = i * 7, G = this.gusts
+    return hypot(G[o], G[o + 1], G[o + 2]) > 0.02 * this.gravity
+  }
+  /** Lo que hacen las fuerzas de la escena en este paso: tirar del centro, frenar, y el aire dando en las seis caras de su caja, que además lo hace girar. */
+  private feel(dt: number): void {
+    const { X, V, W, R, half, IM, IW, gusts: G } = this
+    let was: Field | null = null
+    for (let i = 0; i < this.n; i++) {
+      const f = this.fields[i], o = i * 3, g = i * 7
+      if (!f || this.gone[i]) continue
+      if (f !== was) (was = f).at(this.time)
+      G.fill(0, g, g + 7)
+      if (f.pulls) f.pull(X[o], X[o + 1], X[o + 2], G, g)
+      if (f.thicks) G[g + 6] = f.thick(X[o], X[o + 1], X[o + 2])
+      if (!f.airy) continue
+      const light = IM[i] ? IM[i] / PLAIN : 1 / (this.shapes[i].mass * this.dense[i] * PLAIN), T = this.torque
+      T[0] = T[1] = T[2] = 0
+      for (let k = 0; k < 3; k++) {
+        const r = i * 9 + k * 3, nx = R[r], ny = R[r + 1], nz = R[r + 2], h = half[o + k], area = 3.3 * half[o + ((k + 1) % 3)] * half[o + ((k + 2) % 3)]
+        for (const side of [h, -h]) {
+          const ax = nx * side, ay = ny * side, az = nz * side, A = this.gale
+          A[0] = A[1] = A[2] = 0
+          f.air(X[o] + ax, X[o + 1] + ay, X[o + 2] + az, A)
+          const u = (A[0] - V[o] - W[o + 1] * az + W[o + 2] * ay) * nx + (A[1] - V[o + 1] - W[o + 2] * ax + W[o] * az) * ny + (A[2] - V[o + 2] - W[o] * ay + W[o + 1] * ax) * nz
+          // Con algo muy ligero, un paso no puede pasarse de la velocidad del aire
+          const push = 0.5 * 0.5 * AIR_WEIGHT * 1.1 * area * Math.abs(u), give = (push * u) / (1 + 2 * push * light * dt)
+          G[g] += give * nx * light; G[g + 1] += give * ny * light; G[g + 2] += give * nz * light
+          T[0] += (ay * nz - az * ny) * give; T[1] += (az * nx - ax * nz) * give; T[2] += (ax * ny - ay * nx) * give
+        }
+      }
+      // Las caras no están justo enfrente del centro cuando el aire no es parejo: eso es lo que lo hace dar vueltas
+      const q = i * 6, k = 1 / PLAIN
+      G[g + 3] = (IW[q] * T[0] + IW[q + 3] * T[1] + IW[q + 4] * T[2]) * k
+      G[g + 4] = (IW[q + 3] * T[0] + IW[q + 1] * T[1] + IW[q + 5] * T[2]) * k
+      G[g + 5] = (IW[q + 4] * T[0] + IW[q + 5] * T[1] + IW[q + 2] * T[2]) * k
+    }
+  }
+  private readonly torque = new Float64Array(3)
+  private readonly gale = new Float64Array(3)
   /** Y lo deja justo donde dice. */
   private arrive(): void {
     this.drives.forEach((path, i) => {
@@ -345,7 +400,7 @@ export class World {
    */
   private doze(checks: number): void {
     for (let i = 0; i < this.n; i++) {
-      if (this.fixed[i] || this.calm[i] < checks || !this.touching[i] || this.joints.list.some((j) => !j.broken && (j.a === i || j.b === i))) continue
+      if (this.fixed[i] || (this.feels && this.stirred(i)) || this.calm[i] < checks || !this.touching[i] || this.joints.list.some((j) => !j.broken && (j.a === i || j.b === i))) continue
       this.pin(i, true)
       this.asleep[i] = 1
     }
@@ -1050,6 +1105,7 @@ export class World {
       if (w > 0.7 / long) for (let k = 0; k < 3; k++) W[o + k] *= 0.7 / long / w
     }
     if (this.drives.length) this.steer(dt)
+    if (this.feels) this.feel(dt)
     this.rouse(dt)
     if (this.fragile.size) (this.was.set(V), this.was.set(W, V.length))
     let count = 0
@@ -1085,6 +1141,10 @@ export class World {
         W[o] *= slowW
         W[o + 1] *= slowW
         W[o + 2] *= slowW
+        if (this.feels && this.fields[i]) {
+          const G = this.gusts, q = i * 7, k = G[q + 6] ? Math.exp(-G[q + 6] * h) : 1
+          for (let e = 0; e < 3; e++) (V[o + e] = (V[o + e] + G[q + e] * h) * k), (W[o + e] = (W[o + e] + G[q + 3 + e] * h) * k)
+        }
       }
       for (let i = 0; i < count; i++) {
         const o = i * ST

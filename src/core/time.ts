@@ -14,7 +14,8 @@ import type { Faces } from "../rig/blend.ts"
 import { type Pose, type RigDef, aim, blendBone, evalPose, moveWorld, qaxis, qconj, qeuler, qmul, qnorm, qrot, rotateWorld } from "../rig/rig.ts"
 import { footageOf } from "../tex/footage.ts"
 import { type Material, type Obj, type State, evaluatedMesh, restMesh, shownTriangles, worldBox, worldMatrix } from "./doc.ts"
-import { type Eyes, reckon } from "./formula.ts"
+import { KultureError } from "./errors.ts"
+import { type Eyes, LISTENS, reckon } from "./formula.ts"
 import { bendOf } from "./morph.ts"
 import { wayTo } from "./naming.ts"
 import { putAt } from "./paths.ts"
@@ -30,6 +31,7 @@ import { modsKey } from "./modifiers.ts"
 import { type Animated, type Drive, type Move, type Now, type Spot, type Value, railsOf, startOf, carrying, dressed, eulerOf, isEndless, isMoving, isPull, isRiding, besideWay, climbing, highIn, materialAt, motionEnd, motionRefs, placeAt, playsOf, stretchOf, valueOf, valuesAt, walkOf, wholeOf } from "./motion.ts"
 import { lazily } from "./lazy.ts"
 
+const pulse = lazily(import.meta.url)<typeof import("../sound/pulse.ts")>("../sound/pulse.ts")
 const act = lazily(import.meta.url)<typeof import("../rig/act.ts")>("../rig/act.ts")
 
 /** Lo que ya se ha rehecho con sus medidas de ese instante: nada, las figuras o también los componentes. */
@@ -93,6 +95,9 @@ function aloneOf(o: Animated): { moves: boolean; end: number; endless: boolean }
 }
 const spans = new WeakMap<State, number>()
 /** Lo que dura una escena, sin preparar nada más: se pregunta después de cada orden. */
+/** ¿Hay alguna cuenta que escuche lo que suena? */
+export const listens = (state: State): boolean => state.scene.sounds.length > 0 && [state.scene, ...state.materials.values(), ...state.objects.values()].some((o) => !!o.motion && (Object.values(o.motion.drives ?? {}).some((d) => LISTENS.test(d.text)) || (!!o.motion.rules && LISTENS.test(JSON.stringify(o.motion.rules)))))
+
 function spanOf(state: State): number {
   const made = plans.get(state)?.length ?? spans.get(state)
   if (made !== undefined) return made
@@ -111,6 +116,8 @@ function spanOf(state: State): number {
   }
   for (const m of state.materials.values()) see(m)
   see(state.scene)
+  // Lo que se mueve con la música dura lo que ella
+  if (listens(state)) { length = Math.max(length, pulse().silentFrom(state.scene)); endless ||= state.scene.sounds.some((s) => s.loop) }
   if (!length && endless) length = lap || WHILE
   spans.set(state, length)
   return length
@@ -263,6 +270,11 @@ class Asker implements Eyes {
   }
   get(of: "object" | "material" | "scene", id: string, what: string, t: number): Value | undefined { return this.from.at(t).valueNow(of, id, what) }
   mark(name: string): number | null { return this.from.state.scene.marks?.find((m) => m.name === name)?.time ?? null }
+  hear(what: "level" | "hits", id: string | undefined, band: string | readonly [number, number], t: number): number | { count: number; ago: number } | null {
+    const { scene } = this.from.state, { BANDS, chosen, hitsBy, levelAt } = pulse(), sounds = chosen(scene, id), reach = typeof band === "string" ? BANDS[band] : band
+    if (!reach) throw new KultureError("bad_params", `No hay ningún trozo «${String(band)}»: hay ${Object.keys(BANDS).join(", ")}, o [desde, hasta] en hercios.`, { path: "formula" })
+    return sounds && (what === "level" ? levelAt(scene, sounds, reach, t) : hitsBy(scene, sounds, reach, t))
+  }
 }
 
 /** Un instante. Cada cosa se calcula cuando se pide: lo que depende de otra la encuentra ya en su sitio. */

@@ -247,7 +247,7 @@ test("lo que pide el visor: cada gesto por esquina y sus pesos en cada fotograma
   const head = (b: Buffer) => { const n = b.readUInt32LE(0); return { h: JSON.parse(b.subarray(4, 4 + n).toString()), at: 4 + n } }
   const o = obj(k, "brazo"), r = obj(k, "huesos"), skin = k.skinBuffer("brazo", o.meshRev)!, s = head(skin), clip = k.clipBuffer("huesos", r.meshRev, "gesto", 30)!, c = head(clip)
   assert.deepEqual(s.h.morphs, ["biceps", "hincha"])
-  assert.equal(skin.length, s.at + s.h.corners * (12 + 8 + 8 + 4 + 48) + s.h.shown * 4)
+  assert.equal(skin.length, s.at + s.h.corners * (12 + 8 + 8 + (s.h.wide ? 8 : 4) + 48) + s.h.shown * 4 + (s.h.steps ?? 0) * 24)
   assert.deepEqual(c.h.morphs, [{ id: "brazo", names: ["biceps", "hincha"] }])
   assert.equal(clip.length, c.at + c.h.frames * (c.h.bones * 64 + 8))
   near(clip.readFloatLE(clip.length - 4), 1, 1e-6)

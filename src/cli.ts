@@ -73,7 +73,7 @@ if (command === "serve") {
   // Un ayudante lo va cargando a la vez: así la primera pregunta no lo espera
   void import("./side/early.ts").then(({ headStart }) => headStart(ROOT, 1))
   // El motor, solo aquí: cargarlo es medio segundo largo, y las demás órdenes hablan con el que ya está en marcha
-  const [{ Kulture }, { startServer }, { App }] = await Promise.all([import("./engine.ts"), import("./server/http.ts"), import("./update/app.ts")]), k = new Kulture(ROOT), app = new App(k)
+  const [{ Kulture }, { startServer }, { App }] = await Promise.all([import("./engine.ts"), import("./server/http.ts"), import("./update/app.ts")]), { announce } = await import("./server/works.ts"), k = new Kulture(ROOT), app = new App(k)
   // Al arrancar se abre el último proyecto guardado, para que el visor no aparezca vacío (--empty lo evita)
   const dir = join(ROOT, "proyectos"), back = flag("open")
   if (!rest.includes("--empty") && existsSync(dir)) {
@@ -94,6 +94,7 @@ if (command === "serve") {
     // Se ha cambiado de versión con algo sin guardar: se sigue donde estaba, y antes de contestar, o la primera pregunta encontraría la escena vacía
     const running = await startServer(k, port, app, async (desk) => { if (unsaved) await desk.io({ action: "recover", id: unsaved, agent: "kulture" }).catch((e: Error) => console.log(`No se pudo volver a lo que había sin guardar: ${e.message}`)) }), { desk } = running
     app.begin(running)
+    announce(port)
     console.log(`Kulture en marcha. Visor: http://localhost:${port}/`)
     const { waiting } = desk.diary
     if (waiting.length) console.log(`Hay trabajo sin guardar de una sesión que se cerró de golpe: ${waiting.slice(0, 5).map((l) => `«${l.card.name}», ${l.card.objects} objetos`).join("; ")}. Se recupera con  ${COMMAND} io '{ "action": "recover" }'.`)

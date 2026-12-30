@@ -12,6 +12,7 @@ import { readFileSync } from "node:fs"
 import { KultureError } from "../core/errors.ts"
 import { type DevelopSettings, type PackedCamera, type PackedScene, type Reel, SEEN_STRIDE } from "../render/types.ts"
 import { REACHES, type Reach, keptBy } from "../video/strip.ts"
+import { gazeOf, offOf, strange } from "../render/lens.ts"
 import type { Gpu } from "./device.ts"
 import { Pool, denoiseInto } from "./denoise.ts"
 import { print } from "./develop.ts"
@@ -53,10 +54,11 @@ const clipLayout = (gpu: Gpu): any => layoutOf(gpu, "juntar", [[0, "uniform"], [
 const text = (name: string): string => `// ==== ${name}.wgsl\n${readFileSync(new URL(`./wgsl/${name}.wgsl`, import.meta.url), "utf8")}`
 const STEPS = ["note", "softX", "softY", "rim", "turnBack", "stir", "want", "enlist", "join", "stow", "settle"] as const
 type Step = (typeof STEPS)[number]
-const stepPipe = (gpu: Gpu, name: Step, ring: number): Promise<any> => compile(gpu, "temporal", text("temporal"), name, gpu.device.createPipelineLayout({ bindGroupLayouts: [clipLayout(gpu)] }), { RING: ring })
+const stepPipe = (gpu: Gpu, name: Step, ring: number): Promise<any> => compile(gpu, "temporal", `${text("lens")}\n${text("temporal")}`, name, gpu.device.createPipelineLayout({ bindGroupLayouts: [clipLayout(gpu)] }), { RING: ring })
 
 /** Lo que queda apuntado de un fotograma además de lo que hay en la tarjeta. */
-type Taken = { at: number; epoch: number; samples: number; camera: PackedCamera; floorZ: number; catches: boolean; /** Hay algo que no todos los rayos ven; por un vidrio se ve el fondo. */ picky: boolean; sheer: boolean; look: Pick<DevelopSettings, "haze">; ids: string[]; aired: boolean; /** La lente desenfoca; el fondo borroso va con la luz; se ve el suelo invisible; el entorno va aparte. */ blurred: boolean; blended: boolean; floored: boolean; skied: boolean; /** Lleva algo que arrastra el viento. */ swept: boolean }
+/** `shaded`: hay un suelo invisible, u otra cosa, que recoge sombras; `floored`: además se lleva aparte (con el fondo desenfocado va ya mezclado). */
+type Taken = { shaded: boolean; at: number; epoch: number; samples: number; camera: PackedCamera; floorZ: number; catches: boolean; /** Hay algo que no todos los rayos ven; por un vidrio se ve el fondo. */ picky: boolean; sheer: boolean; look: Pick<DevelopSettings, "haze">; ids: string[]; aired: boolean; /** La lente desenfoca; el fondo borroso va con la luz; se ve el suelo invisible; el entorno va aparte. */ blurred: boolean; blended: boolean; floored: boolean; skied: boolean; /** Lleva algo que arrastra el viento. */ swept: boolean }
 
 export class GpuReel implements Reel {
   readonly name: string
@@ -160,19 +162,20 @@ export class GpuReel implements Reel {
   /** Un paso de temporal.wgsl. `frames`: los de la ventana, en orden; `own`: cuál de ellos es el que se hace. */
   private async step(name: Step, frames: readonly Taken[], own: number, { what = 0, h = ALIKE, gain = 1, film = this.spare, out = this.film, desk, link = 6, needs = [0, 0], again = false, both = false }: { link?: 6 | 7; needs?: readonly [number, number]; again?: boolean; /** Lo que necesita la sombra del suelo ya está en la mesa. */ both?: boolean; /** La mesa, en vez de la lista de los limpios. */ desk?: any; what?: 0 | 1; h?: number; gain?: number; film?: any; out?: any } = {}): Promise<void> {
     const { ring, cleans } = this, l = clipLayout(this.gpu), pipe = await stepPipe(this.gpu, name, ring)
-    const bytes = new ArrayBuffer(64 + 7 * 16 + 7 * 64), u = new Uint32Array(bytes), f = new Float32Array(bytes), me = frames[own], g: { hist: any; clean: any } = what ? this.ground! : { hist: this.hist, clean: this.clean }
+    const bytes = new ArrayBuffer(64 + 7 * 16 + 7 * 64 + 32), u = new Uint32Array(bytes), f = new Float32Array(bytes), me = frames[own], g: { hist: any; clean: any } = what ? this.ground! : { hist: this.hist, clean: this.clean }
     const broken = frames.reduce((bits, x, k) => (k + 1 < frames.length && !this.links.has(x.at) ? bits | (1 << k) : bits), 0)
     u.set([this.width, this.height], 0)
     f.set([me.samples, gain], 2)
-    u.set([what, (me.camera.ortho ? 1 : 0) | (me.blended ? 2 : 0) | (me.floored ? 4 : 0) | (again ? 8 : 0) | (both ? 16 : 0) | (me.catches ? 32 : 0) | (me.picky ? 64 : 0) | (me.sheer ? 128 : 0), frames.length, own, broken], 4)
+    u.set([what, (me.camera.ortho ? 1 : 0) | (me.blended ? 2 : 0) | (me.floored || (me.blended && me.shaded) ? 4 : 0) | (again ? 8 : 0) | (both ? 16 : 0) | (me.catches ? 32 : 0) | (me.picky ? 64 : 0) | (me.sheer ? 128 : 0) | (me.camera.fish ? 256 : 0) | (me.camera.round ? 512 : 0), frames.length, own, broken], 4)
     f.set([me.floorZ, h], 9)
     u.set([me.at % ring, (me.at + ring - 1) % ring, me.at % cleans, link, needs[0] | (needs[1] << 16)], 11)
     frames.forEach((x, k) => {
       u.set([x.at % ring, x.at % cleans], 16 + k * 4)
-      const { eye, right, up, forward, tanX, tanY, crop } = x.camera
-      f.set([...eye, tanX, ...right, tanY, ...up, crop?.x ?? 0, ...forward, crop?.y ?? 0], 44 + k * 16)
+      const { eye, right, up, forward, tanX, tanY } = x.camera, [offX, offY] = offOf(x.camera)
+      f.set([...eye, tanX, ...right, tanY, ...up, offX, ...forward, offY], 44 + k * 16)
     })
     if (me.camera.bend) f.set(me.camera.bend, 18)
+    f.set(gazeOf(me.camera), 156)
     const c = this.uniform(bytes)
     this.run(pipe, l, [[0, c], [1, film], [2, g.hist], [3, out], [4, desk ?? g.clean], [5, this.tally]])
     this.pool.give(c)
@@ -216,8 +219,8 @@ export class GpuReel implements Reel {
       // Lo de más del anterior ya ha acabado: si algo fue mal, se sabe ahora
       await this.tail
       if (!whole) return null
-      const { camera } = scene, blurred = camera.lensR > 0, blended = blurred && environment, floored = (!!scene.floor && !scene.floor.elsewhere) || !!scene.catches || !!scene.sheer
-      const me: Taken = { at, epoch: t.epoch, samples, camera, floorZ: scene.floor?.z ?? -1e30, catches: !!scene.catches, picky: !!scene.picky, sheer: !!scene.sheer, blurred, blended, floored, skied: environment && !blurred, swept: !!scene.drift, aired: !!scene.haze, ids: scene.objects.map((o) => o.id), look: { haze: !!scene.haze || !!scene.veils } }, gain = 2 ** (ev - 1.5)
+      const { camera } = scene, blurred = strange(camera), blended = blurred && environment, floored = (!!scene.floor && !scene.floor.elsewhere) || !!scene.catches || !!scene.sheer
+      const me: Taken = { at, epoch: t.epoch, samples, camera, floorZ: scene.floor?.z ?? -1e30, catches: !!scene.catches, picky: !!scene.picky, sheer: !!scene.sheer, blurred, blended, floored, shaded: floored, skied: environment && !blurred, swept: !!scene.drift, aired: !!scene.haze, ids: scene.objects.map((o) => o.id), look: { haze: !!scene.haze || !!scene.veils } }, gain = 2 ** (ev - 1.5)
       for (const k of this.taken.keys()) if (k <= at - this.ring || k >= at) (this.taken.delete(k), this.links.delete(k))
       this.taken.set(at, me)
       this.links.delete(at)

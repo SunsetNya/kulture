@@ -3,7 +3,7 @@
 
 import { derived } from "../core/attic.ts"
 import { hypot } from "../math/vec.ts"
-import { type PolyMesh, smoothLimit, smoothShare, toTriangles } from "./mesh.ts"
+import { type PolyMesh, smoothLimit, smoothShare, toTriangles, LEVEL, flatPull } from "./mesh.ts"
 import type { TriBuffers } from "./triangles.ts"
 
 /** Qué caras rodean cada vértice (entre `off[v]` y `off[v + 1]`), y cuál de las esquinas distintas le toca a cada una. */
@@ -76,7 +76,7 @@ export function gestured(mesh: PolyMesh, base: PolyMesh, flat: TriBuffers, smoot
     for (let i = a; i < b; i++) {
       const f = face[i] * 3, fx = FN[f], fy = FN[f + 1], fz = FN[f + 2], o = corner[i] * 3
       if (!even || i === a) {
-        let x = 0, y = 0, z = 0
+        let x = 0, y = 0, z = 0, sum = 0, big = 0, most = i
         for (let j = a; j < b; j++) {
           const h = face[j] * 3, gx = FN[h], gy = FN[h + 1], gz = FN[h + 2]
           const share = even || j === i ? 1 : smoothShare(fx * gx + fy * gy + fz * gz, smoothAngle, limit)
@@ -85,6 +85,17 @@ export function gestured(mesh: PolyMesh, base: PolyMesh, flat: TriBuffers, smoot
           x += gx * w
           y += gy * w
           z += gz * w
+          sum += w
+          if (w > big) (big = w), (most = j)
+        }
+        if (big > 0.3 * sum && big < sum) {
+          const q = face[most] * 3, bx = FN[q], by = FN[q + 1], bz = FN[q + 2]
+          let flat = 0
+          for (let j = a; j < b; j++) { const h = face[j] * 3; if (FN[h] * bx + FN[h + 1] * by + FN[h + 2] * bz > LEVEL) flat += W[face[j]] * (even || j === i ? 1 : smoothShare(fx * FN[h] + fy * FN[h + 1] + fz * FN[h + 2], smoothAngle, limit)) }
+          const p = flatPull(flat, sum - flat)
+          x += bx * p
+          y += by * p
+          z += bz * p
         }
         const l = Math.sqrt(x * x + y * y + z * z)
         if (l > 1e-12) {

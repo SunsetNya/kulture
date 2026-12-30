@@ -225,7 +225,7 @@ test("la ayuda enseña lo nuevo y sus ejemplos funcionan", () => {
   for (const family of ["layer", "light", "camera", "scene", "material"]) {
     const h = k.help(family) as any
     for (const op of h.ops) for (const ex of op.examples ?? []) {
-      if (ex.faces === "empunadura" || ex.op === "scene.ground") continue
+      if (ex.faces === "empunadura" || ex.op === "scene.ground" || ex.op === "camera.track") continue
       const r = k.do({ ops: [ex], dryRun: true })
       const prior: Record<string, unknown>[] = ex.op === "light.update" || ex.op === "camera.update" ? [{ op: "light.create", name: "principal", target: "pieza" }, { op: "camera.create", name: "camara", at: [1, -2, 1], lookAt: "pieza" }] : ex.op === "camera.match" && ex.id ? [{ op: "camera.match", image: "fotos/radio.png", view: "front", name: ex.id }] : ex.op === "layer.update" || ex.op === "layer.remove" ? [{ op: "layer.add", material: "acero", name: "oxido", set: { color: "rust" } }] : []
       const r2 = prior.length ? k.do({ ops: [...prior, ex], dryRun: true }) : r

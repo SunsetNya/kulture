@@ -1,10 +1,12 @@
 // El visor en español y en inglés: que todo lo que lee una persona tenga su traducción, y que el idioma sea el del ordenador (español, o inglés para los demás).
 
 import assert from "./asegura.ts"
+import { spawnSync } from "node:child_process"
 import { mkdtempSync, readFileSync, readdirSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
+import { pathToFileURL } from "node:url"
 import { tongueOf } from "../src/core/tongue.ts"
 import { Kulture } from "../src/engine.ts"
 import { startServer } from "../src/server/http.ts"
@@ -18,7 +20,7 @@ test("cada texto del visor está en los dos idiomas, y no sobra ninguno", () => 
   // La página: lo que se ve y lo que se lee al pasar por encima
   for (const [, s] of html.replace(/<(script|style)[\s\S]*?<\/\1>/g, "").matchAll(/>([^<]*[A-Za-zÁ-ú][^<]*)</g)) used.add(s.trim())
   for (const [, s] of html.matchAll(/\s(?:title|aria-label|placeholder|alt|content)="([^"]*[A-Za-zÁ-ú]{3,}[^"]*)"/g)) if (!/^width=|^dark$/.test(s)) used.add(s)
-  for (const same of ["Kulture", "English", "Español"]) used.delete(same)
+  for (const same of ["Kulture", "English", "Español", "Shift", ..."FWASDQE"]) used.delete(same)
   // Los módulos: tell`…` y say("…")
   const known = new Set(Object.keys(EN)), code = readdirSync(join(here, "viewer", "js")).filter((f) => !["en.js", "words.js"].includes(f)).map((f) => read("viewer", "js", f)).join("\n")
   for (let i = code.indexOf("tell`"); i >= 0; i = code.indexOf("tell`", i + 5)) {
@@ -40,8 +42,15 @@ test("cada texto del visor está en los dos idiomas, y no sobra ninguno", () => 
   assert.deepEqual(Object.entries(EN).filter(([es, en]) => (es.match(/\{\d\}/g) ?? []).sort().join() !== (en.match(/\{\d\}/g) ?? []).sort().join()).map(([es]) => es), [], "con los mismos huecos")
 })
 
+test("varias operaciones seguidas también se dicen en inglés", () => {
+  // `say` mira el idioma de la página al cargarse: aquí, una de mentira
+  const run = spawnSync(process.execPath, ["--input-type=module", "-e", `globalThis.document = { documentElement: { lang: "en", querySelectorAll: () => [], classList: { add() {} } }, createTreeWalker: () => ({ nextNode: () => false }) }; globalThis.NodeFilter = {}
+    const { say } = await import(${JSON.stringify(pathToFileURL(join(here, "viewer", "js", "words.js")).href)}); console.log(say("Crear caja, Crear esfera…"), "|", say("mesa, silla"))`], { encoding: "utf8" })
+  assert.equal(run.stdout.trim(), `${EN["Crear caja"]}, ${EN["Crear esfera"]}… | mesa, silla`, run.stderr)
+})
+
 test("lo que escribe el motor con un nombre dentro también se dice en inglés", () => {
-  const src = read("src", "engine.ts"), left = ["Hay trabajo sin guardar de otra sesión: «mesa»", "Hay trabajo sin guardar de otra sesión: «mesa» y 2 más", "Deshacer: Crear caja", "Volver a la entrada 3"].filter((s) => !RULES.some(([re]) => re.test(s)))
+  const src = read("src", "engine.ts"), left = ["Sin guardar de antes: «mesa»", "Sin guardar de antes: «mesa» y 2 más", "Deshacer: Crear caja", "Volver a la entrada 3"].filter((s) => !RULES.some(([re]) => re.test(s)))
   for (const [, s] of src.matchAll(/type: "(?:file|history)"[^\n]*?label: `((?:[^`$]|\$\{(?:[^{}`]|`[^`]*`)*\})*)`/g)) {
     const made = s.replace(/\$\{files\.length\} \$\{[^}]*\}/, "3 imágenes").replace(/\$\{\w+\.length\}/g, "3").replace(/\$\{[^}]*\}(?=$| )/g, "x.png").replace(/\$\{[^}]*\}/g, "x")
     if (!RULES.some(([re]) => re.test(made))) left.push(made)

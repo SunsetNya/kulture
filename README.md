@@ -42,7 +42,7 @@ You ask Claude, Codex or Cursor. It models, animates and renders, and you watch 
 
 ![Emma, a realistic character seen from the front, side and back, with close-ups of her face, hands and jacket](docs/img/emma.webp)
 
-<div align="center"><sub>Modeled from scratch by an AI, from the skin to the zips. She is made with the development version: the new hair and skin arrive in a later release.</sub></div>
+<div align="center"><sub>Modeled from scratch by an AI, from the skin to the zips. The hair and skin she is made with are now part of this version.</sub></div>
 
 ## 🎯 What it is for
 
@@ -53,12 +53,13 @@ You ask Claude, Codex or Cursor. It models, animates and renders, and you watch 
 | Feature | What you get |
 |---|---|
 | 🤖 **Your AI finds it by name** | Say "make it in Kulture". The installer introduces it to your AI apps: no ports, no addresses, and no need to have it open |
-| 🧱 **Modeling** | 193 operations: solids, bevels, booleans, clay, sculpting, curves, live modifiers and parametric components |
+| 🧱 **Modeling** | 207 operations: solids, bevels, booleans, clay, sculpting, curves, live modifiers and parametric components |
 | 📐 **Copies from a photo by measuring** | Works out where the photo was taken from and tells the AI, in centimetres, what is missing and what to move |
-| 🧍 **Characters** | Skeletons, weights, faces, hands, clothes and hair. They walk, climb stairs, pick things up and talk |
-| 🌊 **Physics** | Things that fall, break, hang or pour, plus cloth, liquids, smoke, fire and particles |
+| 🧍 **Characters** | Skeletons, weights, faces, hands, clothes and hair that moves. They walk, run, climb stairs, pick things up and talk. Animals gallop, and one character can become a crowd |
+| 🌊 **Physics** | Things that fall, break, hang or pour, plus cloth, liquids, sea, smoke, fire, wind and particles. Snow keeps the footprints |
 | 💡 **Final renders** | A path tracer on your graphics card, with layered materials and AI denoising |
-| 🎬 **Video with sound** | Ask for a clip or a turntable and get an MP4, with foley and voices synced to the lips |
+| 🎬 **Video with sound** | Ask for a clip or a turntable and get an MP4, with foley and voices synced to the lips. It also edits shots, makes slow motion and puts 3D objects into your own footage |
+| 🔁 **Works with Blender** | Opens `.blend` files with their materials, lights, skeletons and animations, and exchanges smoke and clouds as OpenVDB both ways |
 | 🎮 **Ready for your engine** | Exports GLB, FBX, USDZ, OBJ, STL, 3MF and PLY for Blender, Unity, Unreal and Roblox |
 | 👥 **Several AIs at once** | Each one has its colour, reserves what it is working on and can undo only its own steps |
 | 🌐 **In your language** | English or Spanish, whichever your computer uses. You can choose it too |

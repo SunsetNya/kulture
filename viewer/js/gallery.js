@@ -2,12 +2,13 @@
 // que se pueden ampliar y comparar entre sí. Un vídeo se ve moverse aquí mismo, sin sonido y en bucle.
 
 import { $, bus, dec, esc, rewrite, when } from "./dom.js"
+import { at } from "./place.js"
 import { session } from "./session.js"
 import { say, tell } from "./words.js"
 
 /** La imagen de algo guardado; de un vídeo, su portada. */
-const picture = (r, w) => `/api/picture?file=${encodeURIComponent(r.file)}&v=${r.time}${w ? `&w=${w}` : ""}`
-const movie = (r) => `/api/video?file=${encodeURIComponent(r.file)}&v=${r.time}`
+const picture = (r, w) => at(`/api/picture?file=${encodeURIComponent(r.file)}&v=${r.time}${w ? `&w=${w}` : ""}`)
+const movie = (r) => at(`/api/video?file=${encodeURIComponent(r.file)}&v=${r.time}`)
 export { picture }
 const still = matchMedia("(prefers-reduced-motion: reduce)")
 /** Pone un vídeo en marcha, o lo quita. A quien no quiere movimiento se le enseña la portada. */
@@ -25,7 +26,7 @@ function screen(video, r) {
 /** Lo guardado en proyectos/: lo piden también la lista de proyectos y la bienvenida. */
 export const shelf = { projects: [], renders: [], loading: null }
 export function loadShelf() {
-  shelf.loading ??= fetch("/api/shelf").then((r) => r.json()).then((s) => {
+  shelf.loading ??= fetch(at("/api/shelf")).then((r) => r.json()).then((s) => {
     Object.assign(shelf, { projects: s.projects ?? [], renders: s.renders ?? [] })
     bus.emit("shelf")
   }).catch(() => {}).finally(() => (shelf.loading = null))
@@ -49,7 +50,7 @@ function draw() {
   // Un vídeo acabado se ve moverse; mientras se rueda, su último fotograma
   const shown = tab === "look" || busy ? null : live ? list.find(isNow) : first, reel = shown?.video ? shown : null
   screen(film, reel)
-  const src = tab === "look" ? look && `/api/look.png?v=${look.look}` : reel ? picture(reel, 640) : live && (live.samples || !busy) ? `/api/render.png?job=${encodeURIComponent(live.job)}&v=${live.samples ?? 0}-${live.status}` : live ? null : first && picture(first)
+  const src = tab === "look" ? look && at(`/api/look.png?v=${look.look}`) : reel ? picture(reel, 640) : live && (live.samples || !busy) ? at(`/api/render.png?job=${encodeURIComponent(live.job)}&v=${live.samples ?? 0}-${live.status}`) : live ? null : first && picture(first)
   if (src && image.dataset.src !== src) {
     image.dataset.src = src
     const next = new Image()
@@ -61,10 +62,18 @@ function draw() {
       // Una imagen casi igual de ancha que el hueco lo llena; una hoja de vistas o un retrato se ven enteros
       image.classList.toggle("is-whole", ratio < 1.3 || ratio > 2.2)
     }
+    // El motor ya no la tiene: lo último que se guardó, o nada, mejor que un hueco
+    next.onerror = () => {
+      if (image.dataset.src !== src || state.job !== live || !live || busy) return
+      state.job = null
+      blank()
+      draw()
+    }
     next.src = src
   }
   $("render-open").hidden = !src && !image.getAttribute("src")
   $("render-none").hidden = !!src || busy || (!src && !!live)
+  bus.emit("content", { panel: "render", some: !!src || busy || !!live || !!look || list.length > 0 })
   const bar = $("render-bar")
   bar.hidden = !busy
   if (busy) bar.firstElementChild.style.transform = `scaleX(${live.of ? (live.samples ?? 0) / live.of : 0})`

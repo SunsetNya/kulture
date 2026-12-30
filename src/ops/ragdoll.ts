@@ -2,6 +2,7 @@
 // articulaciones y sin pasarse de sus topes, y choca con el suelo, con lo que haya en la escena y consigo mismo (rig/heft.ts). Queda como una animación, así que luego
 // se puede levantar con anim.act.
 
+import { Field, forcesFor } from "../core/force.ts"
 import { type Mat4, type Vec3, boxGrow, emptyBox, m4, r3, v3 } from "../math/vec.ts"
 import { rigObject } from "./rig.ts"
 import { defineOp } from "../core/ops.ts"
@@ -39,8 +40,9 @@ defineOp({
     const at = (t: number): Moment => { const s = stateAtTime(state, t), o = s.objects.get(id) as Rig; return { pose: o.rig.pose, world: worldMatrix(s, o) } }, from = at(start), frozen = (t: number): Moment => ({ pose: from.pose, world: at(t).world }), metres = bulk.size * metre
     const reach = Math.max(6, (v3.len(p.push ?? [0, 0, 0]) + 3) * p.seconds), { around, ground, hit } = surroundings(state, id, start, m4.point(from.world, evalPose(bones, from.pose).head[names.indexOf(bulk.body.root)]), reach, p.against as string[] | undefined)
     const mass = bulk.lumps.reduce((s, l) => s + l.mass, 0), before = start > 1 / FPS ? at(start - 1 / FPS) : from
+    const forces = forcesFor(state, id, start, p.seconds)
     const body = new Weighty({
-      bones, lumps: bulk.lumps, held: new Set(), limits, gravity: 9.81, around, rub: 0.75, solid: true, blows: p.push ? [{ bone, t: 0, push: v3.scale(p.push, mass) }] : [],
+      bones, lumps: bulk.lumps, held: new Set(), limits, gravity: 9.81, around, field: forces && new Field(forces), rub: 0.75, solid: true, blows: p.push ? [{ bone, t: 0, push: v3.scale(p.push, mass) }] : [],
       // Nadie se queda sin fuerzas de golpe: se le van en una décima
       muscle: (n, t) => { const m = muscleOf(bulk.part.get(n)!, metres, 1), k = p.tone + (1 - p.tone) * Math.max(0, 1 - t / 0.12); return { rate: Math.max(0.35, m.rate * k), damp: 0.2 + 0.3 * k } },
     }, from, before, 1 / FPS), poses: Pose[] = [from.pose]

@@ -4,10 +4,11 @@
 // en instrucciones para el sombreador). Si un campo cambia aquí, cambia en los dos; test/gpu.test.ts los compara.
 // Viaja a los hilos de trabajo: solo importa de src/tex.
 
+import { DEEDS, type Step, readReckoning } from "./reckon.ts"
 import { fbm, ridged, noise3, cells, hashU32 } from "./noise.ts"
 import { hexToLinear } from "./color.ts"
 import { type PhotoData, type PhotoIR, CHANNELS, HAS, PROJ, REPEAT, channelOf, PH } from "./photo.ts"
-import { type Photo, type Layer, type PhotoMaps, type TexPrep, type MaterialJSON, type Mask, type Pieces, type VertexColor, type EdgeFieldData, SURF, SURF_SIZE, AUTO_SIZES, DEFAULT_IOR, EXTRA_DEFAULTS, EXTRA_AT, LAYER_EXTRAS, PIECES_DEFAULTS, carried } from "./types.ts"
+import { masksIn, type Photo, type Layer, type PhotoMaps, type TexPrep, type MaterialJSON, type Mask, type Pieces, type VertexColor, type EdgeFieldData, STRAND_GRAIN, SURF, SURF_SIZE, AUTO_SIZES, DEFAULT_IOR, EXTRA_DEFAULTS, EXTRA_AT, LAYER_EXTRAS, PIECES_DEFAULTS, carried } from "./types.ts"
 
 /**
  * Tabla de reparto de un campo: convierte su valor en la fracción de superficie que queda por debajo, así cualquier
@@ -53,9 +54,12 @@ export type FieldNode =
   | { op: "breakup"; a: FieldNode; inv: number; amount: number; table: Table }
   | { op: "smooth"; a: FieldNode; lo: number; hi: number }
   | { op: "power"; a: FieldNode; e: number }
+  /** Una cuenta: sus pasos y los campos que usa. Su resultado, sin salirse de 0 a 1. */
+  | { op: "reckon"; steps: readonly Step[]; fields: FieldNode[]; slots: number }
   /** Un dibujo más fino que el píxel se funde en su media (`mean`, ya con los ajustes). La hoja mide cuánto (ver FK en eval.ts). */
   | { op: "fade"; a: FieldNode; mean: number }
 
+const SUB = DEEDS.indexOf("sub"), MUL = DEEDS.indexOf("mul")
 export type LayerIR = {
   mask: FieldNode | null
   amount: number
@@ -126,9 +130,7 @@ export function faceMaskNodes(slots: readonly MaterialJSON[]): { slot: number; l
     const o = m as Record<string, unknown>
     if ("region" in o) out.push({ slot, layer, sel: { region: o.region } })
     else if ("faces" in o) out.push({ slot, layer, sel: o.faces })
-    else if ("and" in o) for (const c of o.and as Mask[]) walk(c, slot, layer)
-    else if ("or" in o) for (const c of o.or as Mask[]) walk(c, slot, layer)
-    else if ("not" in o) walk(o.not as Mask, slot, layer)
+    else for (const c of masksIn(m)) walk(c, slot, layer)
   }
   slots.forEach((mat, slot) => (mat.layers ?? []).forEach((l, layer) => walk(l.mask, slot, layer)))
   return out
@@ -149,7 +151,7 @@ export function marksIn(slots: readonly MaterialJSON[]): string[] {
     if (!m || typeof m !== "object") return
     const o = m as Record<string, unknown>
     if ("mark" in o) out.add(o.mark as string)
-    for (const c of [...((o.and ?? o.or ?? []) as Mask[]), ...(o.not !== undefined ? [o.not as Mask] : [])]) walk(c)
+    for (const c of masksIn(m)) walk(c)
   }
   for (const mat of slots) for (const l of mat.layers ?? []) walk(l.mask)
   return [...out]
@@ -164,9 +166,7 @@ export function maxEdgeWidth(slots: readonly MaterialJSON[], D: number): number 
     if (typeof m !== "object") return
     const o = m as Record<string, any>
     for (const k of ["edges", "cavity"]) if (k in o) w = Math.max(w, typeof o[k]?.width === "number" ? o[k].width : D / AUTO_SIZES[k])
-    if ("and" in o) for (const c of o.and) walk(c)
-    if ("or" in o) for (const c of o.or) walk(c)
-    if ("not" in o) walk(o.not)
+    for (const c of masksIn(m)) walk(c)
   }
   for (const mat of slots) for (const l of mat.layers ?? []) walk(l.mask)
   return w
@@ -246,8 +246,7 @@ export function photosOf(slots: readonly MaterialJSON[]): Photo[] {
     if (!m || typeof m !== "object") return
     const o = m as Record<string, any>
     if ("image" in o) out.push(o.image)
-    for (const k of ["and", "or"]) if (k in o) for (const c of o[k]) walk(c)
-    if ("not" in o) walk(o.not)
+    for (const c of masksIn(m)) walk(c)
   }
   for (const m of slots) for (const l of m.layers ?? []) {
     if (l.set.photo) out.push(l.set.photo)
@@ -297,6 +296,7 @@ function costOf(n: FieldNode): number {
   switch (n.op) {
     case "and":
     case "or": return n.items.reduce((s, x) => s + costOf(x), 0)
+    case "reckon": return n.fields.reduce((s, x) => s + costOf(x), 0.2 * n.steps.length)
     case "breakup": return costOf(n.a) + 3
     case "not":
     case "smooth":
@@ -500,6 +500,11 @@ export function lowerTexture(prep: TexPrep): SlotIR[] {
     } else if ("and" in o) f = { op: "and", items: (o.and as Mask[]).map(field).sort((a, b) => costOf(a) - costOf(b)) }
     else if ("or" in o) f = { op: "or", items: (o.or as Mask[]).map(field) }
     else if ("not" in o) f = { op: "not", a: field(o.not as Mask) }
+    else if ("formula" in o) {
+      const given = (o.with ?? {}) as Record<string, Mask>, names = Object.keys(given), { steps, fields, slots } = readReckoning(o.formula, names), made = new Map(names.map((k) => [k, field(given[k])]))
+      // La caja del objeto se sabe aquí: su parte es una resta y un producto
+      f = { op: "reckon", slots, fields: fields.map((k) => made.get(k)!), steps: steps.flatMap((s): Step[] => { if (!("at" in s) || s.at < 6) return [s]; const k = s.at - 6, w = prep.max[k] - prep.min[k]; return [{ at: k }, { put: prep.min[k] }, { deed: SUB }, { put: w > 0 ? 1 / w : 0 }, { deed: MUL }] }) }
+    }
 
     // Ajustes, en orden fijo: breakup → coverage | levels → power → invert
     const leaf = f
@@ -545,8 +550,8 @@ export function lowerTexture(prep: TexPrep): SlotIR[] {
     base.set(lin(x.sheenColor), SURF.SHEEN_R)
     base[SURF.SHEEN_ROUGHNESS] = x.sheenRoughness
     base[SURF.DIFFUSE_ROUGHNESS] = x.diffuseRoughness
-    base[SURF.ANISOTROPY] = x.anisotropy
-    base[SURF.GRAIN] = x.grain === "auto" ? longest : ["x", "y", "z", "around"].indexOf(x.grain)
+    base[SURF.ANISOTROPY] = x.hair || x.anisotropy
+    base[SURF.GRAIN] = x.hair ? STRAND_GRAIN : x.grain === "auto" ? longest : ["x", "y", "z", "around"].indexOf(x.grain)
     const rad = x.subsurfaceRadius as number | readonly number[]
     const tint = lin(x.attenuationColor)
     for (let c = 0; c < 3; c++) {
@@ -555,7 +560,7 @@ export function lowerTexture(prep: TexPrep): SlotIR[] {
       base[SURF.SIGMA_R + c] = (mat.transmission ?? 0) > 0 ? -Math.log(tint[c] < 1e-4 ? 1e-4 : tint[c]) / x.attenuationDistance : 0
     }
     const touched = (k: (typeof LAYER_EXTRAS)[number]) => (mat.layers ?? []).some((l) => l.set[k] !== undefined && l.set[k] !== EXTRA_DEFAULTS[k])
-    const plain = x.specular === 1 && !x.coat && !x.sheen && !x.translucency && !x.subsurface && !x.diffuseRoughness && !x.anisotropy && !x.film && !x.dispersion && !base[SURF.SIGMA_R] && !base[SURF.SIGMA_G] && !base[SURF.SIGMA_B]
+    const plain = x.specular === 1 && !x.coat && !x.sheen && !x.translucency && !x.subsurface && !x.diffuseRoughness && !x.anisotropy && !x.hair && !x.film && !x.dispersion && !base[SURF.SIGMA_R] && !base[SURF.SIGMA_G] && !base[SURF.SIGMA_B]
     base[SURF.EXT] = plain && !LAYER_EXTRAS.some(touched) ? 0 : 1
     const lower = (l: Layer): LayerIR => {
       const s = l.set

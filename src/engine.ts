@@ -24,11 +24,12 @@ import { mkdirSync, writeFileSync, existsSync, readdirSync, readFileSync, statSy
 import "./ops/index.ts"
 import { type Box, type Vec3, rv, r3, emptyBox, boxCenter, boxSize, boxUnion, boxValid, m4, v3 } from "./math/vec.ts"
 import { addFontDir } from "./mesh/font.ts"
-import { Document, UNNAMED, type Obj, type State, descendants, weightOf, evaluatedMesh, gazing, getObject, idOf, isShown, restMesh, shownTriangles, textureMesh, textureTriangles, worldBox, worldMatrix, morphsThrough, uvOf } from "./core/doc.ts"
+import { Document, UNNAMED, type Obj, type State, descendants, weightOf, evaluatedMesh, gazing, getObject, hasPattern, idOf, isShown, restMesh, shownTriangles, textureMesh, textureTriangles, worldBox, worldMatrix, morphsThrough, uvOf } from "./core/doc.ts"
 import { aspectOf, eyeOf, type Eye } from "./core/eye.ts"
 import { SEERS, onCamera } from "./core/seers.ts"
 import { inLayer, readLayers, sortLayers } from "./core/layers.ts"
 import type { Band } from "./io/save.ts"
+import { type Around, eyeShape, panoramaXMP, readAround, shapeOf, tagOf } from "./render/around.ts"
 import type { Long } from "./render/huge.ts"
 import type { Mosaic } from "./render/mosaic.ts"
 import type { splitting as Splitting } from "./render/passes.ts"
@@ -95,7 +96,7 @@ import { cutsOf, momentOf } from "./core/marks.ts"
 import { graphsOf, spanFor, toldGraph, whoseCurves } from "./query/curves.ts"
 import { drawCurves } from "./look/curves.ts"
 import { maskGrammar, photoHelp, piecesHelp } from "./tex/grammar.ts"
-import { footageHeld } from "./tex/footage.ts"
+import { footageHeld, frameAt, frameFile } from "./tex/footage.ts"
 import { LIBRARY, addPhotoDir, readFicha } from "./tex/photos.ts"
 import { Baker, textureInfo, textureModels, textureSizes, toneOver, bakeInput, LOW_SIZE } from "./tex/baker.ts"
 import { atlasOf } from "./tex/atlas.ts"
@@ -108,6 +109,8 @@ import { edgeBytes, shapeBytes, skinBytes, uvBytes } from "./server/shapes.ts"
 import type { Filmed } from "./video/answer.ts"
 import type { Order } from "./video/shoot.ts"
 import { CLEAN, QUALITY, STILL, type EnvMap, type Renderer, type RenderOutcome, type RenderQuality, type DevelopSettings } from "./render/types.ts"
+import type { Gaze } from "./core/gaze.ts"
+import type { Glimpse, LiveView } from "./render/live.ts"
 import type { Shutter } from "./render/shutter.ts"
 import { makeToner } from "./render/tone.ts"
 import { FORMATS, READABLE, readImage } from "./io/image.ts"
@@ -219,6 +222,15 @@ const SAME: [RegExp, string][] = [
 // Lo que se usa de vez en cuando se carga entonces
 const load = lazily(import.meta.url), fbxOut = load<typeof import("./io/fbx-out.ts")>("./io/fbx-out.ts"), usdOut = load<typeof import("./io/usd.ts")>("./io/usd.ts"), meshOut = load<typeof import("./io/mesh-out.ts")>("./io/mesh-out.ts"), bvhOut = load<typeof import("./io/bvh.ts")>("./io/bvh.ts")
 
+type CaptureStep = Required<Pick<DoRequest, "label" | "ops">>
+const CAPTURE_SIZES = [256, 512, 1024, 2048, 4096, 8192], BAD_CAPTURE_SIZE = "`size` es el lado de las imágenes: 256, 512, 1024, 2048, 4096 u 8192."
+const badCapture = (path: string, why: string, hint?: string): never => { throw new KultureError("bad_params", why, { path, ...(hint ? { hint } : {}), example: { action: "capture", target: "cabeza-ligera", from: ["cabeza"], size: 2048 } }) }
+/** Lo que toda captura tiene que decir. */
+function askedToCapture(req: Record<string, any>): void {
+  if (typeof req.target !== "string") badCapture("target", "Falta `target`: la malla ligera que se va a quedar con el detalle.")
+  if (req.from === undefined) badCapture("from", "Falta `from`: de qué pieza o piezas finas sale el detalle.")
+}
+
 export class Kulture {
   doc = new Document()
   /** De qué archivo es cada documento: ahí se guarda si no se dice otro. `state`: lo que hay escrito en él, si se sabe. */
@@ -249,6 +261,8 @@ export class Kulture {
   lastLook: { agent: string; png: Buffer; id: number; doc: number } | null = null
   /** El trazador (se crea la primera vez que alguien pide un render) y sus trabajos. */
   private renderer: Renderer | null = null
+  /** La vista en directo con la luz de verdad: guarda puesta la escena de una mirada a la siguiente. */
+  private window: LiveView | null = null
   /** Los encargos largos: imágenes por capas (src/render/stack.ts) y enormes (huge.ts). */
   private readonly longs = new Map<string, Long>()
   private renderJobs = new Map<string, { /** Es una capa de ese trabajo: la guarda él. */ stack?: string; written?: (png: Buffer) => Buffer; /** Cómo se guarda, si no es en un PNG corriente, y mientras se escribe. */ keep?: Keeper; writing?: Promise<number>; /** Los pases: en qué archivo y qué hay en ellos. */ passes?: Record<string, unknown>; agent: string; file: string; seq: number; document: string; camera: unknown; lights: number; air: object[]; packWarnings: string[]; time?: number; shutter?: number; done: Promise<RenderOutcome>; saved: boolean; against?: { state: State; camera: Obj; look: DevelopSettings } }>()
@@ -499,6 +513,7 @@ export class Kulture {
           "anyone: true deshace lo último, sea de quien sea; goto y restore llevan el documento entero, y avisan de lo que se llevan por delante.",
         ],
         warnings: "Si cambias algo que otro acaba de cambiar, do lo avisa.",
+        apart: "Un Kulture lleva un solo documento. Si necesitas varios trabajos a la vez y sin mezclar, arranca otro en su puerto (serve --port 7731) y habla con él ahí: la persona los ve todos desde su ventana, cada uno en su pestaña, y no tiene que abrir nada. Ciérralo al acabar.",
       },
       copies: {
         summary: "Muchas copias de algo: cómo se hacen, cómo se nombran y cómo se leen en las respuestas. Comparten la forma: mil copias pesan como una al guardar, mirar, renderizar y exportar, y cada una sigue siendo un objeto suelto que se mueve, se pinta o se edita sin tocar a las demás.",
@@ -649,11 +664,13 @@ pour: "fluid.pour { into: 'vaso', like: 'water', level: 0.6, start: 1 }: se ve c
         cloth: "cloth.cover { on: 'mesa', record: true }: se ve caer el mantel. cloth.simulate { target, pin, wind: [5, 0, 0], record: true, loop: true }: un toldo, una capa, lo que sea que ondee. Con moving: true sigue a lo que se mueve en la escena: help { topic: 'clothes' }, `alive`.",
         flag: "cloth.flag { at: [0, 0, 3], wind: [7, 2, 0] }: bandera con su palo, ondeando en bucle. from: 'top', una sábana tendida o un estandarte. wind en m/s: 3, brisa; 8, viento; 15, vendaval; { v, gust: 0.8 }, a golpes.",
         change: "Repetir la orden cambia la película. anim.delete { target, move: 'caer' } la quita. Lo que caiga después choca con lo que haya en ese segundo.",
+        footprints: "mesh.tread { target: 'nieve', by: ['ana'] }: después de animar a quien pasa, el suelo se hunde a su paso (pisadas, rodadas, surcos). like: snow, sand o mud. Para que ande por nieve honda, anim.gait { lift: 2 } antes de anim.walk { clip }. Lo pisado, de otro color: una capa con mask { mark: 'huellas' }.",
         together: "soft.drop { target: ['cojin', 'bola'], like: { cojin: 'foam', bola: 'hard' }, density: { bola: 6 }, record: true }: caen a la vez, se empujan y se aplastan. hard es lo que no cede.",
         limits: "Lo que cae aquí no empuja a lo que no esté en `target`. La malla necesita vértices repartidos para que se la vea doblarse: mesh.refine { size } antes, si tiene caras grandes. Lo muy fino (menos de una décima parte de su largo) no se calcula bien así: es tela.",
       },
       air: {
         summary: "Niebla, haces de luz, humo, vapor, nubes, polvo, fuego y explosiones. Se ven en render, con su luz y su sombra; look y el visor enseñan dónde están (la niebla no).",
+        files: "De Blender, Houdini o un banco de nubes: volume.load { file: 'humo/humo_0001.vdb' } (OpenVDB; si van numerados, la película entera). Y al revés, io { action: 'export', format: 'vdb' }. volume.mesh { target: 'nube', level: 0.2 } saca una malla cerrada.",
         simulate: `Lo que tiene que comportarse de verdad (rodear cosas, arder, reventar) se simula: { op: 'volume.simulate', look: 'explosion', at: [0, 0, 0], size: 4, start: 1 }. look: ${Object.entries(GAS).map(([k, v]) => `${k} (${v.does}; size es ${v.what})`).join(", ")}. at: 'leño', encima de él; from: 'leño', arde él entero, también si se mueve. Rodea todo lo que haya en medio (around lo cambia) y lo que se mueve lo empuja. power, la fuerza; wind, [x, y] en m/s; speed: 0.2, cámara lenta. Tarda unos segundos y contesta cuánto mide la llama (flame), hasta dónde llega (top) y su mejor momento (best). Repetir la orden con el mismo name lo sustituye; volume.update le cambia el color, lo que tapa y su luz sin repetirlo.`,
         games: "Para un juego, en una hoja de fotogramas: render { video: { sheet: { of: 'bum', frames: 64 } }, width: 256, file: 'bum.png' }.",
         fog: "{ op: 'scene.fog', visibility: 25 }: niebla en toda la escena. visibility es hasta dónde se ve, en metros: para haces de luz, unas 5 veces la habitación; para niebla cerrada, menos que la escena. Con height y fade, a ras de suelo. { off: true } la quita.",
@@ -693,10 +710,11 @@ pour: "fluid.pour { into: 'vaso', like: 'water', level: 0.6, start: 1 }: se ve c
           layers: "la imagen repartida en capas: true, las de scene.layers; una por su nombre, o la lista aquí mismo; 'lights', una versión por luz. help { topic: 'layers' }",
           maxSeconds: "presupuesto de tiempo; al agotarse entrega lo que tenga (y lo dice). Por defecto, el de la calidad; si pides `samples`, se hacen todas",
           wait: "segundos que espera la llamada (40; true: hasta que acabe, 240 como mucho). Si no ha acabado: status 'running' y un job; pídelo después con render { job }",
-          background: "fondo solo para esta imagen: un color, { top, bottom }, 'environment', 'transparent' o una foto, con lo tuyo puesto en ella: { image: 'mesa.jpg' }, o 'photo', la de la cámara de camera.match. Para que le dé sombra a lo que hay en la foto, pon ahí una pieza con catcher: true",
+          background: "fondo solo para esta imagen: un color, { top, bottom }, 'environment', 'transparent' o una foto, con lo tuyo puesto en ella: { image: 'mesa.jpg' }, o 'photo', la de la cámara de camera.match (o el fotograma que toque, con camera.track y `time`). Para que le dé sombra a lo que hay en la foto, pon ahí una pieza con catcher: true",
           "exposure, tone": "ajustes solo para esta imagen (tone: agx natural, neutral color exacto, filmic contraste)",
           "contrast, saturation, warmth, tint, faded, lift, vivid, bloom, vignette": "retoques solo para esta imagen: 1 y 1 = sin tocar; en los demás, 0 = nada. `faded` quita color a lo oscuro, como una película; `lift` levanta los negros, como la luz que se cuela en un objetivo (0.02 se nota, con contrast: 1.3 guarda la fuerza de lo demás); `vivid` libra de `saturation` a los colores ya puros (saturation: 0.6 con vivid: 0.3 apaga el conjunto y deja viva la ropa). Un acabado de foto discreto: { bloom: 0.25, vignette: 0.2, warmth: 0.1 }",
-          panorama: "true: la esfera entera alrededor de la cámara, en una imagen el doble de ancha que alta (equirectangular). En .exr es un cielo o una habitación para un juego, una web o scene.environment { image }",
+          panorama: "true: la esfera entera alrededor de la cámara, en una imagen el doble de ancha que alta (equirectangular); 180, la mitad de delante. En .exr es un cielo o una habitación para un juego, una web o scene.environment { image }. También en vídeo, para unas gafas",
+          stereo: "true: dos ojos en la misma imagen, para gafas o una tele 3D. { apart: 0.064 (metros de ojo a ojo), meet: metros a los que coinciden (0: en paralelo), layout: 'side' u 'over' }. Con panorama: 180 es un VR180; con panorama: true, un 360 en 3D. `width` es el de las dos juntas",
           bake: "guarda la luz en las piezas en vez de hacer una foto: { objects?, size: 2048, pages: 1, density?, detail?: { 'casa*': 2 }, groups?: { ventanas: ['farol*'], sol: ['sol'] } }. Sale un .exr por grupo, con lo que le llega a cada punto (sombras, rebotes y su color, sin el del material), y un .json que dice dónde está cada pieza: uv · scale + offset, con el UV con el que se exporta. El color del material por esa luz es la foto: así se ve un juego como un render. Con grupos, cada luz se enciende por su cuenta. Con él van quality, samples y file",
           reuse: "true: vuelve a revelar el último render con otra exposición, curva, fondo o retoques, sin trazar (una décima de segundo)",
           material: "id de un material: lo renderiza en una bola y un cubo de prueba",
@@ -825,9 +843,11 @@ pour: "fluid.pour { into: 'vaso', like: 'water', level: 0.6, start: 1 }: se ve c
           "video: { fps }": "fotogramas por segundo: 24 (por defecto), 12 para ensayar, 30 o 60 más fluido y más caro",
           "video: { cuts }": "cortes a otra cámara: [{ at: 2.5, camera: 'detalle' }, …], con el segundo de la escena. Con `mix: 0.6`, se funden en 0,6 s en vez de cortar. Cada plano mide su exposición",
           "video: { fade }": "aparece y se va: { in: 0.5, out: 1 }, o true. Negro si no se dice `color`. El sonido, con ella",
-          "video: { join }": "una película con planos ya rodados, en orden: [{ file: 'planos/01' }, { file: 'renders/dos.mp4', from: 1, to: 4, mix: 0.5 }]. Cada uno es una carpeta de fotogramas numerados o un vídeo de proyectos/; `mix` lo funde con el anterior. Encima van los rótulos y el sonido de la escena, y `fade` vale igual",
+          "video: { join }": "una película con planos ya rodados, en orden: [{ file: 'planos/01' }, { file: 'renders/dos.mp4', from: 1, to: 4, mix: 0.5 }]. Cada uno es una carpeta de fotogramas numerados o un vídeo de proyectos/. `mix` son los segundos que tarda en pasar del anterior a él, y `way` cómo: fade (se funden), dip (a un color y vuelta), wipe, slide, push, circle, zoom o whip (un latigazo), con `toward: 'left'`. `speed: 0.25` es cámara lenta de verdad (los fotogramas que faltan se hacen, no se funden), 6 es cámara rápida, −1 hacia atrás, y [[0, 1], [1, 0.2], [2, 1]] frena y vuelve. `steady: true` le quita el temblor a una toma hecha a mano (1, casi como con trípode). Si uno mide otra cosa se ajusta (`fit`: cover, contain o stretch). Encima van los rótulos y el sonido de la escena; `fade`, `width` y `aspect` valen igual",
+          "video: { join, over }": "algo encima de la película: [{ file: 'logo.png', at: [0.9, 0.1], width: 0.12 }, { file: 'planos/cara', start: 2, end: 6, width: 0.3, round: 0.1, border: 0.003, shadow: 0.5, fade: 0.3 }]. Con `pin: [[0.31, 0.2], [0.6, 0.22], [0.6, 0.48], [0.31, 0.47]]`, en vez de `at`, va puesto en una pantalla o un cartel del vídeo: son sus cuatro esquinas en el fotograma en que empieza, y lo sigue mientras se mueva la cámara. Una imagen (con su transparencia) o un vídeo; `at` es su centro, de 0 a 1, y sin decirlo un vídeo va en la esquina de abajo a la derecha. También speed, from, loop y opacity",
           "video: { sheet }": "en vez de un vídeo, todos los fotogramas en una sola imagen, para un juego (flipbook, sprite sheet): { of: 'bum', frames: 64, columns: 8, elevation: 10 }. Con `of` sale solo eso, de frente, recortado a lo que ocupa y con el fondo transparente. width es el ancho de cada cuadro (256). La respuesta trae tiles: columnas, filas, fotogramas por segundo, los metros que mide cada cuadro y a qué altura de él está su base. file: un .png",
           "video: { sound }": "false, mudo; el archivo de un vídeo ya hecho, para cambiarle solo el sonido. help { topic: 'sound' }",
+          "background: 'photo'": "encima de un vídeo real: camera.track { video: 'tomas/calle.mp4', height: 1.6 } saca del vídeo la cámara que lo rodó, con el suelo en z = 0; pon algo en él, scene.set { floor: 'shadow' }, un cielo o unas luces como las del sitio (scene.environment { sunAzimuth… }) y render { video: true, background: 'photo' }. Con otro vídeo o una foto detrás: background: { image: 'tomas/otra.mp4' }. Si delante de lo tuyo hay algo del vídeo (un banco, una esquina), pon una pieza sencilla en su sitio con object.set { catcher: true }",
           "camera, view, focus": "por dónde se mira, como en una imagen. Con `focus` y sin cámara, el encuadre va con quien se aleja",
           "quality, samples": "draft (por defecto; ya no se ve grano), normal, high. En la tarjeta gráfica cada fotograma se limpia con los tres de antes y los tres de después: `samples` son las que junta cada píxel entre todos (56 en draft, 112 en normal, 256 en high), y cada fotograma se traza con la séptima parte. Súbelas si lo que se mueve deprisa, o lo que cambia de luz de golpe, sale con grano",
           "width, aspect": "como en una imagen. width: 1280 el lado mayor; hasta 3840 en .mp4, y 16 megapíxeles en .mov o en fotogramas sueltos",
@@ -905,7 +925,7 @@ pour: "fluid.pour { into: 'vaso', like: 'water', level: 0.6, start: 1 }: se ve c
           "5e. Retocar lo hecho o lo capturado: anim.edit { target, clip, spikes, smooth, simplify, close, reverse, stretch, shift }. Dice cuántas claves quedan y cuántos milímetros se aparta. insert: [1.2] pone una clave ahí sin que cambie nada, para retocar desde ella.",
           "5f. Momentos con nombre: anim.mark { name: 'golpe', time: 1.4 }; después, start: 'golpe', end: 'golpe+0.5' en cualquier orden, en look, en render y en ask. Con camera, el vídeo cambia ahí de cámara.",
           "5g. Saber por qué se mueve algo: ask { what: 'motion' } y ask { what: 'object', id } dicen sus movimientos, sus reglas (`rules`) y sus cuentas (`drives`), con el nombre con el que se quitan (anim.delete) o se cambian.",
-          "6. Mirar: look { times: 6 } es una hoja con seis instantes de toda la escena, desde la misma vista (o por una cámara: camera), y en números lo que cambia cada cosa. { from, to, count } mira un tramo; look { time: 1.5 }, un solo segundo con cualquier opción de look.",
+          "6. Mirar: look { times: 6 } es una hoja con seis instantes de toda la escena, desde la misma vista (o por una cámara: camera), y en números lo que cambia cada cosa. { from, to, count } mira un tramo; look { time: 1.5 }, un solo segundo con cualquier opción de look. Para juzgar un gesto: look { times: 6, ghosts: true, trails: 'ana/mano.r' }, las posturas una sobre otra y el arco que hace la mano.",
           "7. Comprobar sin ojos: ask { what: 'motion' }: qué hace cada cosa y a qué velocidad, y en `problems` lo que falla y en qué segundo: saltos, cosas que se atraviesan, que se hunden en el suelo o acaban en el aire, bucles que no cierran. Casi todas las preguntas admiten `time`: ask { what: 'measure', a: 'mano', b: 'taza', time: 2 }.",
           "8. render { time: 1.5 }: la imagen final de ese segundo; con shutter: 0.5, lo que se mueve deja estela. render { video: true }: la escena entera en un vídeo. help { topic: 'video' }.",
         ],
@@ -952,7 +972,8 @@ pour: "fluid.pour { into: 'vaso', like: 'water', level: 0.6, start: 1 }: se ve c
           "5. anim.say { target, text, voice: 'voces/hola.wav' }: una voz grabada que dice ese texto. La boca va con lo que se oye.",
           "6. sound.music { tempo: 92, parts: [{ play: 'strings', notes: 'p d3 a3 | < f3:2 | ff d3+a3:4' }] }: una pieza tocada al momento. Devuelve cuándo cae cada compás. Cómo se escribe, en `music`.",
           "7. Lo que le pasa a un sonido: `through: 'tv'` lo saca por el altavoz de una tele; `speed: 0.5`, el doble de lento y grave. sound.slow { start, end, rate: 0.25 } frena el tiempo en la mezcla y lo devuelve; sound.duck { id: 'musica', under: 'voz' } aparta uno mientras suena otro. `level: [[0, -12], [3, 0], [8, -12]]` le lleva el volumen a mano por la escena, `band: [null, 300]` deja solo una franja de hercios (un viento por capas, cada una con sus rachas), y `pan: -0.6` lo lleva a la izquierda sin ponerlo en un sitio. Pisar nieve: `crampon`, con `ground: 'crust'` (costra helada), `'packed'` (pisada y prieta) o `'deep'` (honda y blanda); cambia `seed`, `pan` y `duration` en cada paso, que dos iguales cantan.",
-          "8. ask { what: 'sound' }: qué suena, cuándo, a cuánto y qué está mal (algo que no se va a oír, dos voces a la vez, ratos en silencio). Con `id`, qué oiría una persona en ese. look { sound: 'choque' } lo dibuja, y look { sound: ['a', 'b'] } los compara.",
+          "8. Que algo se mueva a su ritmo: anim.drive { target: 'altavoz', set: { scale: '1 + 0.2 * sound(\"musica\", \"low\")' } }. beat('musica') da 1 en cada golpe y se apaga; beats('musica') los cuenta. Si cambias la música, cambia con ella.",
+          "9. ask { what: 'sound' }: qué suena, cuándo, a cuánto y qué está mal (algo que no se va a oír, dos voces a la vez, ratos en silencio). Con `id`, qué oiría una persona en ese. look { sound: 'choque' } lo dibuja, y look { sound: ['a', 'b'] } los compara.",
           "9. render { video: true } ya lo lleva. Si luego solo cambias el sonido, render { video: { sound: 'renders/plano.mp4' } } (con el mismo trozo) se lo pone a ese vídeo sin volver a calcular la imagen. video: { sound: false }, mudo. io { action: 'export', format: 'wav' }, solo el sonido.",
         ],
         make: NOISES, stuff: Object.keys(STUFF), through: THROUGH,
@@ -1045,7 +1066,8 @@ pour: "fluid.pour { into: 'vaso', like: 'water', level: 0.6, start: 1 }: se ve c
           "2c. anim.carry { target: 'taza', by: 'ana', on: 'estanteria' }: va hasta la taza si no la alcanza, la coge (con las dos manos si es grande, por el mango si lo tiene; grip lo cambia), la lleva, también a otra planta, y la deja en un hueco libre, o en un punto con `to`. Sin `on` ni `to` se queda con ella, también al sentarse o al saltar; otra anim.carry de la misma cosa la deja después.",
           "3. anim.pose { target, bones: { 'mano.r': { reach: 'puerta' }, cabeza: { lookAt: 'puerta' } }, start, until }: encima de lo que esté haciendo, también andando. reach a un objeto pone la mano como toca (grip: side, top o press, si quieres otra) y a un punto lleva la punta (palm dice hacia dónde mira la palma). Si el brazo no llega, se inclina o se agacha. null suelta. { object: 'ana', bone: 'cabeza', at: 'front' } es tocarse la cara.",
           "4. Los dedos: rig.fingers { target: 'ana' } los busca en la malla de las manos y les pone huesos (una vez). Desde entonces la mano se abre al ir a coger algo, se cierra hasta tocarlo, con el pulgar enfrente, y va suelta al andar. Gestos: anim.pose { bones: { 'mano.r': { hand: 'point' } } } (fist, thumb, victory, open, pinch… o dedo a dedo, { index: 0, middle: 1 }).",
-          "5. Lo que no es de andar suena encima solo donde se diga: anim.play { clip: 'saludo', bones: ['brazo.r'] }. anim.gait { kind: 'walk' | 'run' | 'stand' | 'turn', bounce, sway, arms, lean } hace una manera de andar propia: un viejo encorvado, un soldado.",
+          "5. Lo que no es de andar suena encima solo donde se diga: anim.play { clip: 'saludo', bones: ['brazo.r'] }. anim.gait { kind: 'walk' | 'run' | 'stand' | 'turn', bounce, sway, arms, lean } hace una manera de andar propia: un viejo encorvado, un soldado. A cuatro patas, run trota y, a más velocidad, galopa (un perro, a 5 m/s; un caballo, a 7).",
+          "6. Mucha gente: anim.crowd { target: 'ana', count: 30, area: [[-5, -8], [5, 8]], dress: { abrigo: ['#b0402c', '#2f5d8a'] } }: treinta como ella, cada una a lo suyo, sin chocar y ya andando al empezar. Con `to`, todas de un lado a otro. Y si el suelo es nieve o arena, después mesh.tread { target: 'nieve', by: ['ana'] } deja las huellas.",
           "6. Lo que cuelga: anim.swing { target: 'ana', bones: ['coleta'] } hace que la coleta, la cola, las orejas o una antena se queden atrás y vuelvan solas, resbalando por la espalda sin atravesarla. Lo último, cuando ya ande y gesticule; y otra vez si cambias algo.",
           "7. Que pese: anim.inertia { target: 'ana' } rehace todo lo que ya hace con un cuerpo de verdad: al arrancar, el pecho, la cabeza y los brazos se quedan un poco atrás, y al frenar se pasan y se asientan. Es lo que separa a una persona de un muñeco: ponlo siempre, después de animar, y antes de anim.swing. hits: [{ t, bone, push }] encaja golpes sin caerse. anim.ragdoll { target, start, push } lo suelta: se desploma o sale lanzado, y choca con lo que haya.",
           "8. Mirar: look { times: 6, focus: 'ana' } va con el personaje. ask { what: 'motion' } dice si los pies patinan, si una mano no llega, si atraviesa algo.",
@@ -1182,6 +1204,8 @@ pour: "fluid.pour { into: 'vaso', like: 'water', level: 0.6, start: 1 }: se ve c
           bones: "true (por defecto) dibuja los huesos encima, izquierda naranja y derecha azul; \"names\" con sus nombres; false sin ellos",
           time: "un segundo de la animación: la escena tal como está entonces. Vale con cualquier otra opción",
           times: "una hoja con varios instantes: cuántos (6, repartidos por toda la escena), cuáles ([0, 0.5, 1]) o un tramo ({ from, to, count }), hasta 16; todos desde la misma `view` o por la misma `camera`; con `focus` en algo que se va de su sitio, la vista va con él. En info, moving: lo que cambia de cada cosa, un valor por instante",
+          ghosts: "con times: true, los instantes uno encima de otro, de azul a naranja, en una sola imagen: se ven las posturas y los espacios entre ellas",
+          trails: "con ghosts, de qué se dibuja el camino en el aire: 'pelota', 'ana/mano.r' (un hueso) o una lista. En info, cuánto anda y dónde se quiebra",
           curves: "true, o { values?, from?, to?, material? }: las curvas de lo que se anima, una gráfica por valor con sus claves; con `focus`, las de esos objetos (o \"scene\"). info dice de cada una de dónde a dónde va, su máximo y su mínimo y lo más deprisa que cambia",
           anim: "{ clip, rig?, frames? }: hoja de fotogramas de una animación suelta de un esqueleto (6 por defecto, de 2 a 12) desde `view` (persp por defecto), con la misma cámara en todos; info trae dónde están las puntas (manos, pies, cabeza) y el punto más bajo de la malla en cada instante",
         },
@@ -1225,7 +1249,7 @@ pour: "fluid.pour { into: 'vaso', like: 'water', level: 0.6, start: 1 }: se ve c
           versions: "{ file? } las versiones anteriores de un proyecto, con su fecha",
           recover: "{ id?, step?, steps?, drop? } lo que se quedó sin guardar en una sesión que se cerró de golpe. Con el servidor en marcha cada paso queda apuntado en el disco al cuarto de segundo, sin pedirlo: al volver, la primera respuesta lo dice en `unsaved`. Sin nada, lo abre (o dice cuáles hay); step: -2, dos pasos antes; steps: true, sus pasos; drop, deja de ofrecerlo. Recuperar un paso no quita los de después: lo recuperado o descartado se abre aún por su id durante catorce días. En un guion sin servidor, k.keepDiary() hace lo mismo",
           new: "{ name?, force? } documento vacío",
-          export: "{ format: glb | gltf | fbx | usdz | obj | stl | 3mf | ply | bvh | svg, file?, objects?, textureSize?, textures?, uv?, lights?, fps?, compress?, variants? }: sin terminación, al nombre se le pone la del formato, y `replaced` dice si ya había uno. El glb lleva cada objeto con su eje y colgado de lo mismo que aquí, las copias con una sola malla, las texturas horneadas (UV, imágenes y tangentes), los esqueletos con sus pesos y animaciones (también sin malla, en glb y fbx: un movimiento suelto), las cámaras y una animación «escena» con todo lo que se mueve; textureSize (256 a 4096, por defecto 1024) es la imagen de la pieza más grande; por piezas, { 'casa*': 2048, mesa: 4096, resto: 1024 }; con uv: true, también lo que no lleva texturas lleva su UV, que es la de la luz guardada con render { bake }; textures: false las omite; lights: true añade las luces (casi todo lo que abre un GLB trae las suyas); fps (30) es cuántas veces por segundo se mira lo que se mueve; compress: true comprime mallas y animaciones con meshopt (una tercera parte; lo abren las webs, los juegos y Blender 5.2), y compress: 'draco', solo las mallas, a la mitad de eso (tarda más, y lo abre casi todo). gltf es lo mismo con el .bin y las imágenes al lado. variants: { nogal: { silla: 'madera-oscura' }, … } mete en el mismo glb otros acabados entre los que se puede elegir al abrirlo (por objeto, grupo o material). obj, stl y ply salen con la pose de ahora; el obj, con su .mtl y las imágenes horneadas al lado; el ply, con el color de cada vértice y, con attributes: true, además sus normales, UV y marcas. fbx y usdz llevan lo mismo que el glb (fbx, para Unity, Unreal, Maya y 3ds Max: con las caras enteras, sus cantos suaves y vivos, y el metal, la rugosidad y el vidrio como material físico; usdz, para ver en realidad aumentada en un iPhone). 3mf, para imprimir en 3D con sus colores. bvh: el movimiento de un esqueleto, en centímetros (objects: cuál; clip: qué animación, o todas, una por archivo; clip: 'escena', lo que hace en ella, con lo que anda). svg: lo que se ve desde un lado (view: top, front…), en milímetros, para cortar o para un plano.",
+          export: "{ format: glb | gltf | fbx | usdz | obj | stl | 3mf | ply | bvh | svg | vdb (humo, fuego y nubes), file?, objects?, textureSize?, textures?, uv?, lights?, fps?, compress?, variants? }: sin terminación, al nombre se le pone la del formato, y `replaced` dice si ya había uno. El glb lleva cada objeto con su eje y colgado de lo mismo que aquí, las copias con una sola malla, las texturas horneadas (UV, imágenes y tangentes), los esqueletos con sus pesos y animaciones (también sin malla, en glb y fbx: un movimiento suelto), las cámaras y una animación «escena» con todo lo que se mueve; textureSize (256 a 4096, por defecto 1024) es la imagen de la pieza más grande; por piezas, { 'casa*': 2048, mesa: 4096, resto: 1024 }; con uv: true, también lo que no lleva texturas lleva su UV, que es la de la luz guardada con render { bake }; textures: false las omite; lights: true añade las luces (casi todo lo que abre un GLB trae las suyas); fps (30) es cuántas veces por segundo se mira lo que se mueve; compress: true comprime mallas y animaciones con meshopt (una tercera parte; lo abren las webs, los juegos y Blender 5.2), y compress: 'draco', solo las mallas, a la mitad de eso (tarda más, y lo abre casi todo). gltf es lo mismo con el .bin y las imágenes al lado. variants: { nogal: { silla: 'madera-oscura' }, … } mete en el mismo glb otros acabados entre los que se puede elegir al abrirlo (por objeto, grupo o material). obj, stl y ply salen con la pose de ahora; el obj, con su .mtl y las imágenes horneadas al lado; el ply, con el color de cada vértice y, con attributes: true, además sus normales, UV y marcas. fbx y usdz llevan lo mismo que el glb (fbx, para Unity, Unreal, Maya y 3ds Max: con las caras enteras, sus cantos suaves y vivos, y el metal, la rugosidad y el vidrio como material físico; usdz, para ver en realidad aumentada en un iPhone). 3mf, para imprimir en 3D con sus colores. bvh: el movimiento de un esqueleto, en centímetros (objects: cuál; clip: qué animación, o todas, una por archivo; clip: 'escena', lo que hace en ella, con lo que anda). svg: lo que se ve desde un lado (view: top, front…), en milímetros, para cortar o para un plano.",
           library: "{ query, kind?: 'texture' | 'hdri' | 'model', limit? }: busca en la biblioteca de Poly Haven (fotos de materiales, cielos y modelos, licencia CC0) y devuelve una hoja de miniaturas con el id y la medida real de cada cosa. Mejor en inglés: 'oak floor', 'red brick', 'rough plaster', 'velvet', 'overcast sky'",
           fetch: "{ id, resolution?: '1k' | '2k' | '4k' }: la descarga en proyectos/biblioteca/ (una vez; 2k por defecto). Después: material.create { photo: id }, scene.environment { image: id } u object.import { file: id }",
         },
@@ -1431,7 +1455,7 @@ pour: "fluid.pour { into: 'vaso', like: 'water', level: 0.6, start: 1 }: se ve c
     const modes: LookMode[] = ["shaded", "clay", "objects", "regions", "normals"]
     const mode = (req.mode ?? "shaded") as LookMode
     if (!modes.includes(mode)) throw new KultureError("bad_params", `Modo desconocido: "${req.mode}".`, { path: "mode", hint: `Modos: ${modes.join(", ")}, uv.${suggest(String(req.mode), modes)}` })
-    const known = ["agent", "view", "views", "camera", "compare", "reference", "crop", "focus", "only", "size", "mode", "wire", "grid", "labels", "ortho", "zoom", "highlight", "bones", "anim", "time", "times", "titles", "curves", "sound"]
+    const known = ["agent", "view", "views", "camera", "compare", "reference", "crop", "focus", "only", "size", "mode", "wire", "grid", "labels", "ortho", "zoom", "highlight", "bones", "anim", "time", "times", "ghosts", "trails", "titles", "curves", "sound"]
     for (const k of Object.keys(req)) if (!known.includes(k)) throw new KultureError("bad_params", `Parámetro desconocido "${k}" en look.`, { path: k, hint: k === "video" ? "El vídeo lo hace render { video: true } (quality: 'preview' para ensayar). Aquí, times: 6 enseña seis instantes en una hoja." : `Parámetros: ${known.slice(1).join(", ")}.${suggest(k, known)}` })
     if (req.curves !== undefined && req.curves !== false) return this.lookCurves(req)
     if (req.sound !== undefined && req.sound !== false) return this.lookSound(req)
@@ -1483,7 +1507,7 @@ pour: "fluid.pour { into: 'vaso', like: 'water', level: 0.6, start: 1 }: se ve c
       png = r.png
       info = r.info
     } else if (times) {
-      const r = this.lookTimes(times, req.view ?? "persp", base, eye?.id)
+      const r = req.ghosts ? this.lookGhosts(times, req.view ?? "persp", base, req.trails, eye?.id) : this.lookTimes(times, req.view ?? "persp", base, eye?.id)
       png = r.png
       info = r.info
     } else if (single) {
@@ -1532,16 +1556,16 @@ pour: "fluid.pour { into: 'vaso', like: 'water', level: 0.6, start: 1 }: se ve c
     const { state } = this.doc
     if ((req.mode ?? "shaded") !== "shaded" || req.camera === undefined || req.time !== undefined || req.times !== undefined) return () => false
     try {
-      const { eye: e } = this.through(state, this.cameraNamed(req.camera).id)
+      const { eye: e } = this.through(state, this.cameraNamed(req.camera).id), [sx, sy] = e.shift ?? [0, 0]
       return (o) => {
         const { min, max } = worldBox(state, o), out = [0, 0, 0, 0, 0]
         for (let i = 0; i < 8; i++) {
           const d = v3.sub([i & 1 ? max[0] : min[0], i & 2 ? max[1] : min[1], i & 4 ? max[2] : min[2]], e.eye), z = v3.dot(d, e.forward), k = e.ortho ? 1 : z, x = v3.dot(d, e.right), y = v3.dot(d, e.up)
           if (z <= 0) out[0]++
-          if (x > k * e.tanX) out[1]++
-          if (x < -k * e.tanX) out[2]++
-          if (y > k * e.tanY) out[3]++
-          if (y < -k * e.tanY) out[4]++
+          if (x > k * e.tanX * (1 + sx)) out[1]++
+          if (x < k * e.tanX * (sx - 1)) out[2]++
+          if (y > k * e.tanY * (1 + sy)) out[3]++
+          if (y < k * e.tanY * (sy - 1)) out[4]++
         }
         return !out.includes(8)
       }
@@ -1567,6 +1591,37 @@ pour: "fluid.pour { into: 'vaso', like: 'water', level: 0.6, start: 1 }: se ve c
         note: "moving = lo que cambia de cada cosa que se mueve por su cuenta, un valor por instante, en el orden de times. Qué hace cada una y si algo va mal: ask { what: \"motion\" }.",
       },
     }
+  }
+
+  /** look { times, ghosts: true }: los instantes uno encima de otro, como el papel cebolla de un animador, y el camino que hace en el aire lo que se diga. */
+  private lookGhosts(times: number[], view: LookOptions["view"], base: Omit<LookOptions, "view">, trails: unknown, camera?: string) {
+    const { state } = this.doc, asked = trails === undefined ? [] : Array.isArray(trails) ? trails : [trails], from = times[0], to = times[times.length - 1], N = 48, ticks = Array.from({ length: N + 1 }, (_, i) => stateAtTime(state, from + ((to - from) * i) / N))
+    const ways = asked.map((x, i) => {
+      const [id0, bone] = String(x).split("/"), id = idOf(state.objects, id0), o = state.objects.get(id), path = `trails[${i}]`
+      if (!o) throw new KultureError("not_found", `No existe "${id0}".`, { path, hint: "Un objeto, o un hueso de un esqueleto: \"ana/mano.r\"." })
+      if (bone && !o.rig?.bones.some((b) => b.name === bone)) throw new KultureError("not_found", `"${id}" no tiene ningún hueso "${bone}".`, { path, hint: o.rig ? `Huesos: ${o.rig.bones.slice(0, 40).map((b) => b.name).join(", ")}.` : `"${id}" no es un esqueleto.` })
+      const points = ticks.map((s): Vec3 => { const q = s.objects.get(id)!; if (bone) { const p = evalPose(q.rig!.bones, q.rig!.pose); return m4.point(worldMatrix(s, q), p.tail[p.index.get(bone)!]) } const b = worldBox(s, q); return boxValid(b) ? boxCenter(b) : m4.point(worldMatrix(s, q), [0, 0, 0]) })
+      let long = 0, turn = 0, at = 0
+      for (let k = 1; k <= N; k++) long += v3.dist(points[k - 1], points[k])
+      // Dónde se quiebra: un arco no hace esquinas
+      for (let k = 2; k <= N - 2; k++) { const a = v3.sub(points[k], points[k - 2]), b = v3.sub(points[k + 2], points[k]), la = v3.len(a), lb = v3.len(b); if (Math.min(la, lb) < (0.7 * long) / N) continue; const d = Math.acos(Math.min(1, Math.max(-1, v3.dot(a, b) / (la * lb)))) * 57.29578; if (d > turn) (turn = d), (at = k) }
+      return { name: String(x), points: points.filter((p, k) => !k || v3.dist(p, points[k - 1]) > 1e-6), long, turn, at: from + ((to - from) * at) / N }
+    })
+    const lined = (s: State): State => { if (!ways.length) return s; const objects = new Map(s.objects); ways.forEach((w, i) => { if (w.points.length > 1) objects.set(`~camino.${i}`, { ...state.objects.values().next().value!, id: `~camino.${i}`, name: w.name, kind: "curve", parent: null, t: [0, 0, 0], r: [0, 0, 0], s: [1, 1, 1], visible: true, mesh: undefined, modifiers: [], materials: [], tags: [], motion: undefined, skin: undefined, rig: undefined, light: undefined, camera: undefined, volume: undefined, force: undefined, component: undefined, curve: { points: w.points, closed: false } } as unknown as Obj) }); return { ...s, objects } }
+    const states = times.map((t) => stateAtTime(state, t)), box = framing(states, base.focus)
+    const drawn = states.map((s) => renderLater().renderView(lined(s), { ...base, labels: base.labels === true, view, ...(camera ? { through: this.through(s, camera) } : boxValid(box) ? { box } : {}) }).canvas), one = drawn[0], n = drawn.length, px = one.px, bg = new Uint8ClampedArray(px.length), few = new Array<number>(n)
+    // Lo que no se mueve: en cada punto, lo que se ve en la mayoría de los instantes
+    for (let i = 0; i < px.length; i++) { for (let k = 0; k < n; k++) few[k] = drawn[k].px[i]; few.sort((a, b) => a - b); bg[i] = few[n >> 1] }
+    const out = Float32Array.from(bg)
+    drawn.forEach((c, k) => {
+      const last = k === n - 1, u = n > 1 ? k / (n - 1) : 1, tint = [40 + 215 * u, 120 + 30 * u, 255 - 215 * u], much = last ? 1 : 0.38 + 0.3 * u
+      for (let i = 0; i < px.length; i += 3) {
+        const d = Math.max(Math.abs(c.px[i] - bg[i]), Math.abs(c.px[i + 1] - bg[i + 1]), Math.abs(c.px[i + 2] - bg[i + 2])), a = Math.min(1, Math.max(0, (d - 5) / 22)) * much
+        if (a > 0) for (let e = 0; e < 3; e++) out[i + e] += ((last ? c.px[i + e] : c.px[i + e] * 0.6 + tint[e] * 0.4) - out[i + e]) * a
+      }
+    })
+    px.set(out)
+    return { png: one.toPNG(), info: { times: times.map(r3), sceneLength: r3(timeLength(state)), ...(camera ? { camera } : { view }), ...(ways.length ? { trails: ways.map((w) => ({ of: w.name, metres: r3(w.long), sharpest: `${Math.round(w.turn)}° en ${r3(w.at)} s` })) } : {}), note: "De azul (lo primero) a naranja, y lo último a todo color. sharpest: dónde más se quiebra un camino; un gesto de verdad va en arcos." } }
   }
 
   /** Una cámara de la escena, por su id o su nombre. */
@@ -1694,6 +1749,24 @@ pour: "fluid.pour { into: 'vaso', like: 'water', level: 0.6, start: 1 }: se ve c
 
   // ------------------------------------------------------------------ render final
 
+  private painter(create: typeof import("./render/render.ts").createRenderer): Renderer {
+    return (this.renderer ??= create({
+      onProgress: (p) => {
+        if (this.lastRender?.job === p.job) this.lastRender = { ...this.lastRender, ...p }
+        this.emit({ type: "render", agent: this.renderJobs.get(p.job)?.agent ?? this.lastRender?.agent ?? "ia", ...p })
+      },
+    }))
+  }
+  /** La escena con la luz de verdad, desde donde mira la persona (src/render/live.ts). No deja archivo ni cuenta como render. null: hay uno en marcha, y ese va primero. */
+  async live(g: Gaze): Promise<Glimpse | null> {
+    if (this.busy) return null
+    const [{ LiveView }, { createRenderer }, { openGpu, gpuUnavailableReason }] = await Promise.all([import("./render/live.ts"), import("./render/render.ts"), import("./gpu/device.ts")])
+    // Con el procesador sería tenerlo a tope todo el rato para ver algo a tirones
+    const card = !!(await openGpu(this))
+    if (!card && g.width * g.height * g.samples > 300_000) throw new KultureError("unsupported", `Sin tarjeta gráfica: ${gpuUnavailableReason()}.`, { hint: "El visor sigue con su dibujo rápido." })
+    return (this.window ??= new LiveView()).shoot(this.doc.state, this.painter(createRenderer), g, (f) => this.environmentPhoto(f), card)
+  }
+
   /**
    * La imagen final: un trazador de caminos repartido en hilos. Es la única acción que tarda: trabaja con un
    * presupuesto de tiempo y, si no ha terminado al cabo de `wait` segundos, devuelve lo que lleva y sigue en
@@ -1706,7 +1779,7 @@ pour: "fluid.pour { into: 'vaso', like: 'water', level: 0.6, start: 1 }: se ve c
       const time = momentOf(marks, req.time, "time"), by = typeof time === "number" && ["camera", "view", "video", "material"].every((k) => req[k] === undefined) ? cutsOf(marks, time, time).first : null
       req = { ...req, time, ...(by ? { camera: by } : {}) }
     }
-    const known = ["agent", "drawn", "camera", "compare", "view", "focus", "width", "aspect", "crop", "quality", "samples", "maxSeconds", "wait", "denoise", "file", "job", "cancel", "reuse", "exposure", "tone", "contrast", "saturation", "warmth", "tint", "faded", "lift", "vivid", "bloom", "vignette", "background", "material", "threads", "device", "time", "shutter", "moving", "video", "times", "titles", "layers", "noise", "caustics", "bits", "compress", "passes", "panorama", "bake", "finish", "from", "lut"]
+    const known = ["agent", "drawn", "camera", "compare", "view", "focus", "width", "aspect", "crop", "quality", "samples", "maxSeconds", "wait", "denoise", "file", "job", "cancel", "reuse", "exposure", "tone", "contrast", "saturation", "warmth", "tint", "faded", "lift", "vivid", "bloom", "vignette", "background", "material", "threads", "device", "time", "shutter", "moving", "video", "times", "titles", "layers", "noise", "caustics", "bits", "compress", "passes", "panorama", "stereo", "bake", "finish", "from", "lut"]
     const alias: Record<string, string> = { noise_threshold: "noise", adaptive_threshold: "noise", threshold: "noise", adaptive: "noise", adaptive_sampling: "noise", use_adaptive_sampling: "noise", layer: "layers", view_layer: "layers", view_layers: "layers", viewLayer: "layers", light_groups: "layers", lightgroups: "layers", light_group: "layers", pass: "passes", aovs: "passes", aov: "passes", render_passes: "passes", cryptomatte: "passes", depth: "bits", color_depth: "bits", codec: "compress", compression: "compress", exr_codec: "compress", format: "file", file_format: "file", resolution: "width", size: "width", height: "width", spp: "samples", timeout: "maxSeconds", second: "time", at: "time", denoiser: "denoise", output: "file", path: "file", object: "focus", target: "focus", preset: "quality", gpu: "device", backend: "device", movie: "video", mp4: "video", animation: "video", blur: "shutter", motionBlur: "shutter", motion_blur: "shutter", obturador: "shutter", caustic: "caustics", causticas: "caustics" }
     const inside = ["fps", "from", "to", "seconds", "duration", "turntable", "orbit"]
     for (const k of Object.keys(req))
@@ -1727,12 +1800,7 @@ pour: "fluid.pour { into: 'vaso', like: 'water', level: 0.6, start: 1 }: se ve c
     }
     const [{ createRenderer }, { soon }] = await Promise.all([import("./render/render.ts"), import("./render/ready.ts")])
     if (!req.job && req.quality !== "sketch" && req.video?.join === undefined) soon(this.doc.state)
-    const renderer = (this.renderer ??= createRenderer({
-      onProgress: (p) => {
-        if (this.lastRender?.job === p.job) this.lastRender = { ...this.lastRender, ...p }
-        this.emit({ type: "render", agent: this.renderJobs.get(p.job)?.agent ?? agent.name, ...p })
-      },
-    }))
+    const renderer = this.painter(createRenderer)
     // `true` es lo que escribe quien quiere la imagen acabada; `false`, quien la pedirá después
     const asked = req.wait === true ? 240 : req.wait === false ? 0 : req.wait ?? 40
     if (typeof asked !== "number" || !(asked >= 0)) throw new KultureError("bad_params", "`wait` son los segundos que espera la llamada (o true: hasta que acabe).", { path: "wait", received: req.wait, example: { wait: 60 } })
@@ -1740,7 +1808,7 @@ pour: "fluid.pour { into: 'vaso', like: 'water', level: 0.6, start: 1 }: se ve c
 
     // Una foto de fondo: la de la cámara o cualquier otra
     const plate = req.background === "photo" || (!!req.background && typeof req.background === "object" && (req.background as { image?: unknown }).image !== undefined)
-    if (plate) for (const [k, hint] of [["video", 'En vídeo, background: "transparent" con un .mov o una carpeta de PNG, y la foto se pone después.'], ["reuse", "Quita `reuse`: con otro fondo hay que renderizar de nuevo."], ["drawn", "Un dibujo se pone sobre una foto con background: \"transparent\"."], ["material", "Pon un color."]] as const) if (req[k]) throw new KultureError("bad_params", `Una foto de fondo no va con \`${k}\`.`, { path: "background", hint })
+    if (plate) for (const [k, hint] of [["reuse", "Quita `reuse`: con otro fondo hay que renderizar de nuevo."], ["drawn", "Un dibujo se pone sobre una foto con background: \"transparent\"."], ["material", "Pon un color."]] as const) if (req[k]) throw new KultureError("bad_params", `Una foto de fondo no va con \`${k}\`.`, { path: "background", hint })
     // Ajustes de revelado: los de la escena, con lo que se pida en esta llamada por encima
     const scene = this.doc.state.scene, moment = req.time !== undefined && scene.motion ? stateAtTime(this.doc.state, motionLater().timeOf(this.doc.state, req.time)).scene : scene
     const develop = (scene: SceneSettings = moment): DevelopSettings => {
@@ -1754,7 +1822,7 @@ pour: "fluid.pour { into: 'vaso', like: 'water', level: 0.6, start: 1 }: se ve c
         if (!TONES.includes(req.tone as Tone)) throw new KultureError("bad_params", `Curva desconocida: "${req.tone}".`, { path: "tone", hint: 'Curvas: "agx" (natural, la de siempre), "neutral" (color exacto del material) o "filmic" (contraste de cine).' })
         tone = req.tone as Tone
       }
-      if (req.background !== undefined) background = plate ? "#000000" : parseBackground(req.background)
+      if (req.background !== undefined) background = plate ? (req.video || req.job ? "transparent" : "#000000") : parseBackground(req.background)
       const look = {} as Record<"contrast" | "saturation" | "warmth" | "tint" | "faded" | "lift" | "vivid" | "bloom" | "vignette", number>
       for (const [k, lo, hi] of [["contrast", 0.2, 3], ["saturation", 0, 3], ["warmth", -1, 1], ["tint", -1, 1], ["faded", 0, 1], ["lift", 0, 0.2], ["vivid", 0, 1], ["bloom", 0, 1], ["vignette", 0, 1]] as const) {
         const v = req[k] ?? scene[k]
@@ -1865,20 +1933,19 @@ pour: "fluid.pour { into: 'vaso', like: 'water', level: 0.6, start: 1 }: se ve c
     const still = own ? own.state : req.material !== undefined ? this.materialBall(String(req.material)) : shotOf(req.time === undefined ? atRest(this.doc.state) : this.doc.state), open = shutterOf(req.shutter, 0)
     const { state, motion } = req.moving !== undefined ? inMotion(req.time === undefined ? still : stateAtTime(still, motionLater().timeOf(still, req.time)), req.moving) : opened(still, req.time === undefined ? null : motionLater().timeOf(still, req.time), open)
     const through = req.material !== undefined || (req.view !== undefined && req.camera === undefined) ? null : state.objects.get(req.camera === undefined || req.camera === null ? scene.camera ?? "" : idOf(state.objects, String(req.camera)))
-    const aspect = req.panorama ? 2 : req.aspect === undefined ? (req.material !== undefined ? 4 / 3 : aspectOf(state, through)) : parseAspect(req.aspect)
+    const around = readAround(req)
+    const one = req.aspect === undefined ? (req.material !== undefined ? 4 / 3 : aspectOf(state, through)) : parseAspect(req.aspect), aspect = one === null || !around ? one : shapeOf(around, one)
     if (aspect === null) throw new KultureError("bad_params", `Proporción no válida: ${JSON.stringify(req.aspect)}.`, { path: "aspect", hint: 'Usa "4:3", "16:9", "1:1", "3:4", "9:16" o un número entre 0.2 y 5 (ancho/alto).' })
     const height = Math.max(16, Math.round(width / aspect))
     if (height > WIDEST) throw new KultureError("bad_params", `Con ese ancho mide ${height} de alto, y una imagen no pasa de ${WIDEST}.`, { path: "width", received: req.width, example: { width: Math.floor(WIDEST * aspect) } })
     const crop = req.crop === undefined ? undefined : boxIn(req.crop, [width, height], "crop", { crop: [0.4, 0.3, 0.6, 0.5], width: 1600 }), cut = crop && ([Math.floor(crop[0] * width), Math.floor(crop[1] * height), Math.ceil(crop[2] * width), Math.ceil(crop[3] * height)] as const)
     const focus = this.asked(req.focus), { scene: written } = state
-    if (req.panorama !== undefined && typeof req.panorama !== "boolean") throw new KultureError("bad_params", "`panorama` es true: la esfera entera alrededor de la cámara, en una imagen el doble de ancha que alta.", { path: "panorama", received: req.panorama, example: { panorama: true, camera: "centro", width: 4096, file: "fondo.exr" } })
-    if (req.panorama) for (const [k, why] of [["aspect", "siempre es el doble de ancha que alta"], ["compare", "la foto es de una cámara normal"], ["material", "la muestra de un material es una sola cosa"], ["passes", "los pases son de una cámara normal"], ["drawn", "un dibujo es de una cámara normal"]]) if (req[k] !== undefined && req[k] !== false) throw new KultureError("bad_params", `\`panorama\` y \`${k}\` no van juntos: ${why}.`, { path: k })
     if (req.caustics !== undefined && typeof req.caustics !== "boolean") throw new KultureError("bad_params", "`caustics` es true o false.", { path: "caustics", received: req.caustics })
     if (req.titles !== undefined && typeof req.titles !== "boolean") throw new KultureError("bad_params", "`titles` es true para que la foto lleve los rótulos de ese segundo.", { path: "titles", received: req.titles })
     if (req.titles && !written.titles.length) throw new KultureError("no_effect", "En la escena no hay ningún rótulo.", { path: "titles", hint: "title.add pone uno." })
-    const dev = own ? { ...develop(), floor: own.state.scene.floor === "shadow", ...(own.clear ? { background: "transparent" as const } : {}), ...(own.ev === undefined ? {} : { exposure: own.ev }) } : develop(), passing = req.passes === undefined ? null : await import("./render/passes.ts"), wanted = passing?.readPasses(req.passes) ?? null, kept = own ? { file: "", stack: own.job, keep: this.layerKeeper(req, own, renderer) } : await this.keeper(req, req.material !== undefined ? `material-${req.material}` : this.doc.name, renderer, dev.background, !!req.titles, !!wanted)
+    const dev = own ? { ...develop(), floor: own.state.scene.floor === "shadow", ...(own.clear ? { background: "transparent" as const } : {}), ...(own.ev === undefined ? {} : { exposure: own.ev }) } : develop(), passing = req.passes === undefined ? null : await import("./render/passes.ts"), wanted = passing?.readPasses(req.passes) ?? null, kept = own ? { file: "", stack: own.job, keep: this.layerKeeper(req, own, renderer) } : await this.keeper(req, req.material !== undefined ? `material-${req.material}` : this.doc.name, renderer, dev.background, !!req.titles, !!wanted, around)
     if (plate && !own?.clear) {
-      const name = req.background === "photo" ? (through?.camera ?? state.objects.get(req.camera ?? scene.camera ?? "")?.camera)?.photo?.image : String((req.background as { image: unknown }).image)
+      const photo = req.background === "photo" ? (through?.camera ?? state.objects.get(req.camera ?? scene.camera ?? "")?.camera)?.photo : null, name = photo?.video ? frameFile(photo.video, frameAt(photo.video, req.time === undefined ? 0 : motionLater().timeOf(still, req.time))) : photo ? photo.image : req.background === "photo" ? undefined : String((req.background as { image: unknown }).image)
       if (!name) throw new KultureError("bad_params", "La cámara no tiene ninguna foto.", { path: "background", hint: "camera.match { image: 'mesa.jpg', … } le pone una, y mira la escena desde donde se hizo. O di cuál: background: { image: 'mesa.jpg' }." })
       if (state.scene.fog || [...state.objects.values()].some((o) => o.volume && isShown(state, o))) throw new KultureError("unsupported", "Con humo, fuego o niebla no se puede poner una foto de fondo.", { path: "background", hint: 'background: "transparent", y ponla después.' })
       dev.backdrop = (await import("./render/plate.ts")).plateOf(openImage(name, "background").image, width, height)
@@ -1890,7 +1957,7 @@ pour: "fluid.pour { into: 'vaso', like: 'water', level: 0.6, start: 1 }: se ve c
     if (big && against) throw new KultureError("bad_params", "Con `compare`, la imagen no puede ser tan grande.", { path: "width", received: req.width, hint: "Hasta 4096 de ancho." })
     // Con las luces apuntadas por separado, tres números más por punto y grupo: si no cabe de una vez, de una en una
     const groups = own?.groups && !wanted && !big && width * height * (100 + 12 * own.groups.count) <= LARGE ? own.groups : undefined
-    const packed = packScene(state, { width, height, ...(groups ? { groups } : {}), ...(cut ? { crop: cut } : {}), camera: req.camera, view: req.view, focus, ...(stage ? { stage } : {}), ...(own?.whole ? { seen: own.whole } : {}), ...(plate || develop().background === "transparent" ? { sheer: true } : {}), ...(motion ? { motion } : {}), ...(req.caustics ? { caustics: true } : {}), ...(req.panorama ? { round: true } : {}), image: (file) => this.environmentPhoto(file) })
+    const packed = packScene(state, { width, height, ...(groups ? { groups } : {}), ...(cut ? { crop: cut } : {}), camera: req.camera, view: req.view, focus, ...(stage ? { stage } : {}), ...(own?.whole ? { seen: own.whole } : {}), ...(plate || develop().background === "transparent" ? { sheer: true } : {}), ...(motion ? { motion } : {}), ...(req.caustics ? { caustics: true } : {}), ...around, image: (file) => this.environmentPhoto(file) })
     packed.warnings.unshift(...told)
     if (motion && !packed.scene.motion) packed.warnings.push(req.moving !== undefined ? "Lo de `moving` no cambia nada de sitio: la imagen sale nítida." : `Con el obturador abierto no se mueve nada${req.time === undefined ? " (di en qué segundo con `time`)" : ""}: la imagen sale nítida.`)
     if (own && !groups) Object.assign(packed.scene, { picky: true })
@@ -2273,15 +2340,17 @@ pour: "fluid.pour { into: 'vaso', like: 'water', level: 0.6, start: 1 }: se ve c
       const camera = tiled?.camera ? tiled.camera : req.view !== undefined && !req.camera ? null : req.camera ? this.cameraNamed(req.camera).id : scene.camera, view = req.view ?? "persp", preset = typeof view === "string" ? VIEWS[view] : null
       const look = preset ? { azimuth: preset.az, elevation: preset.el } : view
       if (typeof look !== "object" || !Number.isFinite(look?.azimuth) || !Number.isFinite(look?.elevation)) throw new KultureError("bad_params", `Vista desconocida: ${JSON.stringify(view)}.`, { path: "view", hint: `Vistas: ${Object.keys(VIEWS).join(", ")}, o { azimuth, elevation } en grados.` })
-      const aspect = req.aspect === undefined ? tiled ? (tiled.aspect ?? 1) : (camera ? aspectOf(state, state.objects.get(camera)) : 16 / 9) : parseAspect(req.aspect)
+      const around = readAround(req)
+      if (around && (tiled || quality === "sketch")) throw new KultureError("bad_params", `${tiled ? "Una hoja de fotogramas" : "Un boceto"} es de una cámara normal.`, { path: around.round ? "panorama" : "stereo", hint: "quality: 'preview' es rápida, y sí." })
+      const one = req.aspect === undefined ? tiled ? (tiled.aspect ?? 1) : (camera ? aspectOf(state, state.objects.get(camera)) : 16 / 9) : parseAspect(req.aspect), aspect = one === null || !around ? one : shapeOf(around, one)
       if (aspect === null) throw new KultureError("bad_params", `Proporción no válida: ${JSON.stringify(req.aspect)}.`, { path: "aspect", hint: 'Usa "16:9", "4:3", "1:1", "9:16" o un número entre 0.2 y 5 (ancho/alto).' })
       // El lado mayor, si no se dice el ancho. El formato pide medidas pares
       const gif = typeof req.file === "string" && /\.gif$/i.test(req.file), mov = typeof req.file === "string" && /\.mov$/i.test(req.file), side = tiled ? 256 : gif ? 480 : ink ? 1280 : quality === "sketch" ? 960 : quality === "preview" ? 640 : 1280, even = (v: number): number => Math.max(16, 2 * Math.round(v / 2))
-      const width = even(Math.max(64, Number(req.width) || side * Math.min(1, aspect))), height = even(width / aspect), frames = typeof req.file === "string" && /[\\/]$/.test(req.file)
+      const width = even(Math.max(64, Number(req.width) || (around ? 2 : 1) * side * Math.min(1, aspect))), height = even(width / aspect), frames = typeof req.file === "string" && /[\\/]$/.test(req.file)
       // Un .mp4 pasa de 4K en muy pocos sitios; un máster y los fotogramas sueltos, hasta lo que cabe de una vez en la tarjeta. Recortarlo sin decirlo sería dar otra cosa
       if (Math.max(width, height) > (mov || frames ? 8192 : 3840) || width * height > 16e6) { const most = mov || frames ? Math.min(8192, Math.sqrt(16e6 * aspect)) : 3840; throw new KultureError("bad_params", `${gif ? "Un GIF" : mov ? "Un .mov" : frames ? "Un fotograma de vídeo" : "Un .mp4"} no pasa de ${mov || frames ? "16 megapíxeles" : "3840 puntos de lado"}, y pides ${width} × ${height}.`, { path: "width", received: req.width, hint: mov || frames ? "Más grande, foto a foto: render { time, width }." : "En .mov o en una carpeta de fotogramas ('planos/01/') llega a 16 megapíxeles (5300 de ancho en 16:9).", example: { video: true, width: 2 * Math.floor((aspect >= 1 ? most : most * aspect) / 2) } }) }
       const plan = (state: State): Take => {
-        const ask = { camera, view: look, ...(req.camera || req.view !== undefined || tiled ? { fixed: true } : {}), ...(gif ? { fps: 15 } : {}), ...(req.focus !== undefined ? { focus: this.asked(req.focus)! } : {}), aspect: width / height, named: (ref: string) => this.cameraNamed(ref).id }
+        const ask = { camera, view: look, ...(req.camera || req.view !== undefined || tiled ? { fixed: true } : {}), ...(gif ? { fps: 15 } : {}), ...(req.focus !== undefined ? { focus: this.asked(req.focus)! } : {}), aspect: around ? eyeShape(around, width / height) : width / height, named: (ref: string) => this.cameraNamed(ref).id }
         if (!tiled) return planShot(state, req.video, ask)
         // Los fotogramas justos: si da la vuelta, el último no repite el primero
         const { from, to, loop } = planShot(state, tiled.video, ask), fps = (loop ? tiled.count : tiled.count - 1) / (to - from)
@@ -2293,12 +2362,13 @@ pour: "fluid.pour { into: 'vaso', like: 'water', level: 0.6, start: 1 }: se ve c
       // En la tarjeta son las que junta cada píxel contando las de los fotogramas de alrededor: 56 son ocho suyas. Al que va suelto, las de una foto (lone)
       const { denoise, ...rest } = { ...develop(), ...(layer ? { floor: state.scene.floor === "shadow", ...(layer.clear ? { background: "transparent" as const } : {}) } : {}) }, q = { ...QUALITY[quality as RenderQuality], lone: QUALITY[quality as RenderQuality]?.gpu, ...({ preview: { samples: 4, gpu: 28, lone: 8 }, draft: { gpu: 56 }, normal: { gpu: 112 }, high: { gpu: 256 } } as Record<string, object>)[quality] }
       if (tiled && req.background === undefined) rest.background = "transparent"
-      if (rest.background === "transparent" && !mov && !tiled && !(typeof req.file === "string" && /[\\/]$/.test(req.file)))
+      const behind = req.background === "photo" || (!!req.background && typeof req.background === "object" && "image" in req.background) ? await this.footageBehind(req, state, camera, width, height, around !== null) : undefined
+      if (rest.background === "transparent" && !behind && !mov && !tiled && !(typeof req.file === "string" && /[\\/]$/.test(req.file)))
         throw new KultureError("bad_params", `Un ${gif ? "GIF no guarda medias transparencias" : "MP4 no puede ser transparente"}.`, { path: "background", hint: "En .mov (ProRes 4444, para montar) o en una carpeta de PNG (acabada en /), sí.", example: { video: true, background: "transparent", file: "capas/personaje.mov" } })
       if (rest.background === "transparent" && quality === "sketch" && !ink) throw new KultureError("bad_params", "Un boceto no sabe ser transparente.", { path: "quality", hint: 'quality: "preview" es rápida, y sí.' })
       // Lo que se mueve deja estela, como en el cine; en el ensayo no, que es más rápido
       const shutter = shutterOf(req.shutter, tiled || quality === "preview" || quality === "sketch" ? 0 : 0.5)
-      const busy = [...this.films.values()].filter((f) => f.shoot.status === "running"), mine = busy.filter((f) => f.agent === agent.name && !strip?.series.includes(f)), notes = [...shot.notes]
+      const busy = [...this.films.values()].filter((f) => f.shoot.status === "running"), mine = busy.filter((f) => f.agent === agent.name && !strip?.series.includes(f)), notes = [...shot.notes, ...(around && scene.titles.length ? ["Los rótulos no van en un vídeo para gafas: no saben curvarse ni partirse en dos ojos."] : [])]
       // Quien pide otro vídeo ha cambiado de idea sobre el suyo; al de otro se le espera
       for (const f of mine) (f.shoot.cancel(), notes.push(`He parado ${f.job}, que iba por el fotograma ${f.shoot.frames} de ${f.shoot.order.shot.frames}.`))
       const others = busy.filter((f) => f.agent !== agent.name || strip?.series.includes(f))
@@ -2330,7 +2400,7 @@ pour: "fluid.pour { into: 'vaso', like: 'water', level: 0.6, start: 1 }: se ve c
         }
         tryFinish(finish, shot.from, shot.to)
       }
-      const job = `v${++this.filmCount}`, { name: document } = this.doc, file = this.renderFile(req.file, document, tiled ? ".png" : gif ? ".gif" : mov ? ".mov" : ".mp4"), samples = req.samples === undefined ? null : Math.round(Math.min(4096, Math.max(1, Number(req.samples) || 32)))
+      const job = `v${++this.filmCount}`, { name: document } = this.doc, file = this.renderFile(req.file, around && req.file === undefined ? `${document}${tagOf(around)}` : document, tiled ? ".png" : gif ? ".gif" : mov ? ".mov" : ".mp4"), samples = req.samples === undefined ? null : Math.round(Math.min(4096, Math.max(1, Number(req.samples) || 32)))
       let told = 0
       const tell = (): void => {
         const { status, frames, seconds } = shoot, now = Date.now()
@@ -2346,7 +2416,7 @@ pour: "fluid.pour { into: 'vaso', like: 'water', level: 0.6, start: 1 }: se ve c
         this.emit({ type: "render", color: agent.color, ...event })
       }
       const shoot: Filmed["shoot"] = new Shoot({
-        state, shot, width, height, ...(voice === false || mute || tiled ? { mute: true } : {}), ...(tiles ? { tiles } : {}), ...(finish ? { finish } : {}), maxSeconds: Math.max(0, Number(req.maxSeconds) || 0), file, keep: join(this.root, ".kulture", "rodajes"), renderer: quality === "sketch" ? null : renderer, image: (f) => this.environmentPhoto(f),
+        state, shot, width, height, ...(around ? { around } : {}), ...(behind ? { behind } : {}), ...(voice === false || mute || tiled ? { mute: true } : {}), ...(tiles ? { tiles } : {}), ...(finish ? { finish } : {}), maxSeconds: Math.max(0, Number(req.maxSeconds) || 0), file, keep: join(this.root, ".kulture", "rodajes"), renderer: quality === "sketch" ? null : renderer, image: (f) => this.environmentPhoto(f),
         ...(quality === "sketch" ? {} : { after: Promise.all([...mine, ...others].map((f) => f.shoot.done)) }),
         ...(ink ? { ink } : {}), ...(layer ? { gauge: plan(seen) } : {}), ...(deep ? { deep } : {}),
         ...(state.scene.motion ? { vary: (scene: SceneSettings) => { const { denoise: _, ...look } = develop(scene); return look } } : {}),
@@ -2373,13 +2443,35 @@ pour: "fluid.pour { into: 'vaso', like: 'water', level: 0.6, start: 1 }: se ve c
     return answerFor(film, req.times)
   }
 
+  /** Lo que va detrás de lo que se rueda: el vídeo de la cámara (camera.track), u otro vídeo u otra foto. */
+  private async footageBehind(req: Record<string, any>, state: State, camera: string | null, width: number, height: number, around: boolean): Promise<{ name: string; at: (t: number) => Uint8Array }> {
+    if (around) throw new KultureError("bad_params", "Para gafas no va una foto detrás: la foto es de una cámara normal.", { path: "background" })
+    if (req.quality === "sketch") throw new KultureError("bad_params", "Un boceto no sabe ir encima de una foto.", { path: "quality", hint: 'quality: "preview" es rápida, y sí.' })
+    if (state.scene.fog || [...state.objects.values()].some((o) => o.volume && isShown(state, o))) throw new KultureError("unsupported", "Con humo, fuego o niebla no se puede poner una foto de fondo.", { path: "background", hint: 'Rueda background: "transparent" a una carpeta de PNG y ponlo encima con video { join, over }.' })
+    const [{ fit }, { findReel }] = await Promise.all([import("./video/fit.ts"), import("./tex/reel.ts")]), said = req.background === "photo" ? null : String((req.background as { image: unknown }).image), photo = said === null && camera ? state.objects.get(camera)?.camera?.photo : null
+    if (said === null && !photo) throw new KultureError("bad_params", "La cámara no tiene ninguna foto ni ningún vídeo.", { path: "background", hint: "camera.track { video } le pone un vídeo, y hace lo que hizo quien lo rodó. O di cuál: background: { image: 'tomas/calle.mp4' }." })
+    const still = said !== null && /\.(png|jpe?g|webp|tiff?|bmp|tga)$/i.test(said), reel = said !== null && !still ? findReel(said, "background.image") : null, film = reel ? { ...reel, fps: reel.fps ?? 24 } : photo?.video ?? null
+    let last = "", px: Uint8Array = new Uint8Array(0)
+    const at = (t: number): Uint8Array => {
+      const name = film ? frameFile(film, frameAt(film, t)) : said ?? photo!.image
+      if (name === last) return px
+      const { image: i } = openImage(name, "background"), src = i.bits === 16 ? Uint8Array.from(i.data, (v) => v >> 8) : (i.data as Uint8Array)
+      px = fit(src, i.width, i.height, i.channels as 3 | 4, width, height, "cover")
+      last = name
+      return px
+    }
+    return { name: JSON.stringify(film ?? said ?? photo!.image), at }
+  }
+
   /** Junta planos ya rodados en una película, con los rótulos y el sonido de la escena. */
   private async montage(req: Record<string, any>, agent: Agent) {
-    const [{ montage }, { soundInfo }] = await Promise.all([import("./video/montage.ts"), import("./video/answer.ts")]), q = req.video as Record<string, unknown>, keys = ["join", "fps", "fade", "sound"]
-    const odd = Object.keys(q).find((k) => !keys.includes(k)) ?? Object.keys(req).find((k) => !["agent", "video", "file", "wait"].includes(k) && req[k] !== undefined)
-    if (odd) throw new KultureError("bad_params", `Con \`video.join\` no va \`${odd}\`: los planos ya están rodados.`, { path: odd in q ? `video.${odd}` : odd, hint: `Lleva ${keys.join(", ")}, y fuera, file.` })
+    const [{ montage }, { soundInfo }] = await Promise.all([import("./video/montage.ts"), import("./video/answer.ts")]), q = req.video as Record<string, unknown>, keys = ["join", "over", "fps", "fade", "sound"]
+    const odd = Object.keys(q).find((k) => !keys.includes(k)) ?? Object.keys(req).find((k) => !["agent", "video", "file", "wait", "width", "aspect"].includes(k) && req[k] !== undefined)
+    if (odd) throw new KultureError("bad_params", `Con \`video.join\` no va \`${odd}\`: los planos ya están rodados.`, { path: odd in q ? `video.${odd}` : odd, hint: `Lleva ${keys.join(", ")}, y fuera, file, width y aspect.` })
     if (q.sound !== undefined && typeof q.sound !== "boolean") throw new KultureError("bad_params", "Con `join`, `video.sound` es false (mudo) o nada: suena lo que haya en la escena.", { path: "video.sound", received: q.sound })
-    const file = this.renderFile(req.file, this.doc.name, ".mp4"), m = await montage({ state: this.doc.state, clips: q.join, fps: q.fps, fade: q.fade, file, ...(q.sound === false ? { mute: true } : {}) })
+    const file = this.renderFile(req.file, this.doc.name, ".mp4"), aspect = req.aspect === undefined ? undefined : parseAspect(req.aspect)
+    if (aspect === null || (req.width !== undefined && !(Number(req.width) >= 16 && Number(req.width) <= 3840))) throw new KultureError("bad_params", aspect === null ? `Proporción no válida: ${JSON.stringify(req.aspect)}.` : "`width` va de 16 a 3840.", { path: aspect === null ? "aspect" : "width", example: { video: { join: ["planos/01", "planos/02"] }, width: 1920, aspect: "16:9" } })
+    const m = await montage({ state: this.doc.state, clips: q.join, over: q.over, ...(req.width === undefined ? {} : { width: Math.round(Number(req.width)) }), ...(aspect === undefined ? {} : { aspect }), fps: q.fps, fade: q.fade, file, ...(q.sound === false ? { mute: true } : {}) })
     this.emit({ type: "file", agent: agent.name, color: agent.color, label: `Montaje guardado en ${file}` })
     return { ok: true, status: "done", file, png: m.png, info: { size: [m.width, m.height], video: { seconds: m.seconds, frames: m.frames, MB: Math.round(m.bytes / 1e4) / 100 }, ...m.report, clips: m.plan, sound: m.track ? soundInfo(m.track) : null } }
   }
@@ -2424,9 +2516,10 @@ pour: "fluid.pour { into: 'vaso', like: 'water', level: 0.6, start: 1 }: se ve c
    * Dónde y cómo se guarda una imagen, según la terminación de `file` y lo que se pida. Un PNG corriente es la misma imagen que se enseña; para lo demás se
    * vuelve a la película, y lo que sabe escribirlo se carga ahora.
    */
-  private async keeper(req: Record<string, any>, base: string, renderer: Renderer, background: Background, titles: boolean, apart = false): Promise<{ file: string; keep?: Keeper; passes?: Record<string, unknown> }> {
+  private async keeper(req: Record<string, any>, base: string, renderer: Renderer, background: Background, titles: boolean, apart = false, around: Around | null = null): Promise<{ file: string; keep?: Keeper; passes?: Record<string, unknown> }> {
     const ext = /\.(tiff?|jpe?g|webp|exr|hdr|bmp|tga|dpx|cin|sgi|rgb)$/i.exec(typeof req.file === "string" ? req.file : "")?.[0]
-    if (!ext && !apart && req.bits === undefined && req.compress === undefined) return { file: this.renderFile(req.file, base) }
+    if (around && req.file === undefined) base += tagOf(around)
+    if (!ext && !apart && !around && req.bits === undefined && req.compress === undefined) return { file: this.renderFile(req.file, base) }
     const file = this.renderFile(ext ? String(req.file).slice(0, -ext.length) + ext.toLowerCase() : req.file, base, ext?.toLowerCase() ?? (apart && !/\.png$/i.test(String(req.file ?? "")) ? ".exr" : ".png")), [{ isClear, isLight, savePicture, specOf }, { VERSION }] = await Promise.all([import("./io/save.ts"), import("./core/version.ts")]), spec = specOf(file, req.bits, req.compress), light = isLight(spec)
     if (background === "transparent" && !isClear(spec)) throw new KultureError("bad_params", `Un .${spec.kind} no guarda transparencia.`, { path: "file", hint: "Con fondo transparente, .png, .tif o .exr.", example: { file: file.replace(/\.[^.]+$/, light ? ".exr" : ".png").replace(/\\/g, "/").split("/proyectos/").pop(), background: "transparent" } })
     if (titles && (light || spec.bits > 8)) throw new KultureError("bad_params", "Los rótulos se dibujan sobre la imagen ya revelada, en 8 bits.", { path: "titles", hint: "Con `titles`, guárdala en .png, .jpg o .tif de 8 bits." })
@@ -2444,7 +2537,8 @@ pour: "fluid.pour { into: 'vaso', like: 'water', level: 0.6, start: 1 }: se ve c
       if (apart) await splitTo(job, to.replace(/\.[^.]+$/, ".exr"), specOf("a.exr", undefined, undefined))
       const p = light || spec.bits > 8 ? renderer.picture(job, light ? "light" : "sixteen") : seen(png)
       if (!p) throw new KultureError("not_found", `La luz del trabajo "${job}" ya no está en memoria.`, { hint: "Repite el render." })
-      return savePicture(to, spec, { width: p.width, height: p.height, alpha: p.hasAlpha, ...(light ? { notes: { software: `Kulture ${VERSION}`, "kulture:exposure": p.ev } } : {}) }, p)
+      const xmp = around && panoramaXMP(around, p.width, p.height)
+      return savePicture(to, spec, { width: p.width, height: p.height, alpha: p.hasAlpha, ...(xmp ? { xmp } : {}), ...(light ? { notes: { software: `Kulture ${VERSION}`, "kulture:exposure": p.ev } } : {}) }, p)
     } }
   }
   private renderFile(file: unknown, base: string, ext = ".png"): string {
@@ -2564,35 +2658,49 @@ pour: "fluid.pour { into: 'vaso', like: 'water', level: 0.6, start: 1 }: se ve c
     }
     return action
   }
-  /** Lo que se ve en unas piezas finas, pasado a imágenes sobre las UV de una ligera (src/tex/capture.ts), y la ligera, vestida con ellas. */
+  /** Lo que se ve en unas piezas finas, pasado a imágenes sobre las UV de una ligera (src/tex/capture.ts), y la ligera, vestida con ellas. En tres pasos, porque el servidor da el de en medio, que es el largo, a un ayudante, y lo que cambia el documento lo hace él (Desk.io). */
   private captured(req: Record<string, any>, agent: Agent) {
-    const example = { action: "capture", target: "cabeza-ligera", from: ["cabeza"], size: 2048 }, bad = (path: string, why: string, hint?: string): never => { throw new KultureError("bad_params", why, { path, ...(hint ? { hint } : {}), example }) }
-    if (typeof req.target !== "string") bad("target", "Falta `target`: la malla ligera que se va a quedar con el detalle.")
-    if (req.from === undefined) bad("from", "Falta `from`: de qué pieza o piezas finas sale el detalle.")
-    // Con `faces`, la ligera se saca aquí mismo de las finas: de la escultura al juego en una orden
-    if (req.faces !== undefined) {
-      const there = [...this.doc.state.objects.values()].find((o) => o.id === req.target || o.name === req.target)
-      if (there) bad("target", `Ya hay un objeto "${there.id}", y con \`faces\` la ligera se hace nueva.`, "Dale otro nombre, bórralo antes, o quita `faces` para usar la que hay.")
-      if (![256, 512, 1024, 2048, 4096, 8192].includes(req.size ?? 2048)) bad("size", "`size` es el lado de las imágenes: 256, 512, 1024, 2048, 4096 u 8192.")
-      const made = this.do({ agent: agent.name, label: `Sacar "${req.target}" ligera`, ops: [{ op: "mesh.proxy", from: this.asked(req.from)!, name: req.target, faces: req.faces }] }) as { ok: boolean; error?: { code: string; message: string; hint?: string; path?: string }; warnings?: string[]; results: { id: string; triangles: object; moved?: { max: number } }[] }
-      if (!made.ok) throw new KultureError(made.error!.code as never, made.error!.message, { ...(made.error!.path ? { path: made.error!.path } : {}), ...(made.error!.hint ? { hint: made.error!.hint } : {}) })
-      // Lo que más se ha apartado la ligera, con holgura: si no, por ahí no encontraría a la fina
-      const { id, triangles, moved } = made.results[0], got = this.captured({ ...req, faces: undefined, target: id, ...(req.reach === undefined && moved ? { reach: Math.max(2 * moved.max, 0.004 * Math.max(...boxSize(worldBox(this.doc.state, this.doc.state.objects.get(id)!)))) } : {}) }, agent) as Record<string, any>
-      const warnings = [...(made.warnings ?? []), ...(got.warnings ?? [])]
-      return { ...got, triangles, ...(warnings.length ? { warnings } : {}) }
-    }
+    const first = this.captureFirst(req), made = first && this.do({ agent: agent.name, ...first }), { answer, dress } = this.captureImages(first ? this.captureNext(req, made as Record<string, any>) : req)
+    return this.captureDone(answer, this.do({ agent: agent.name, ...dress }) as Record<string, any>, made as Record<string, any> | undefined)
+  }
+  /** Con `faces`, la ligera se saca aquí mismo de las finas: de la escultura al juego en una orden. Lo que hay que hacer para tenerla; sin `faces`, nada. */
+  captureFirst(req: Record<string, any>): CaptureStep | undefined {
+    askedToCapture(req)
+    if (req.faces === undefined) return undefined
+    const there = [...this.doc.state.objects.values()].find((o) => o.id === req.target || o.name === req.target)
+    if (there) badCapture("target", `Ya hay un objeto "${there.id}", y con \`faces\` la ligera se hace nueva.`, "Dale otro nombre, bórralo antes, o quita `faces` para usar la que hay.")
+    if (!CAPTURE_SIZES.includes(req.size ?? 2048)) badCapture("size", BAD_CAPTURE_SIZE)
+    return { label: `Sacar "${req.target}" ligera`, ops: [{ op: "mesh.proxy", from: this.asked(req.from)!, name: req.target, faces: req.faces }] }
+  }
+  /** Lo que queda por pedir cuando la ligera ya está hecha. */
+  captureNext(req: Record<string, any>, made: Record<string, any>): Record<string, any> {
+    if (!made.ok) throw new KultureError(made.error.code, made.error.message, { ...(made.error.path ? { path: made.error.path } : {}), ...(made.error.hint ? { hint: made.error.hint } : {}) })
+    // Lo que más se ha apartado la ligera, con holgura: si no, por ahí no encontraría a la fina
+    const { id, moved } = made.results[0] as { id: string; moved?: { max: number } }
+    return { ...req, faces: undefined, target: id, ...(req.reach === undefined && moved ? { reach: Math.max(2 * moved.max, 0.004 * Math.max(...boxSize(worldBox(this.doc.state, this.doc.state.objects.get(id)!)))) } : {}) }
+  }
+  /** La respuesta, con lo que haya dicho cada paso. */
+  captureDone(answer: Record<string, any>, dressed: Record<string, any>, made?: Record<string, any>): Record<string, any> {
+    const warnings = [...(made?.warnings ?? []), ...(answer.warnings ?? [])]
+    return { ...answer, ...(dressed.ok ? {} : { dress: dressed.error }), ...(made ? { triangles: made.results[0].triangles } : {}), ...(warnings.length ? { warnings } : {}) }
+  }
+  /** Las imágenes, y lo que hay que hacer para que la ligera se quede puesta con ellas. No cambia el documento. */
+  captureImages(req: Record<string, any>): { answer: Record<string, any>; dress: CaptureStep } {
+    const bad = badCapture
+    askedToCapture(req)
     const { state } = this.doc, low = state.objects.get(this.asked(req.target)![0])!, { size = 2048, cut = false, shade = 0.5 } = req, ids = this.asked(req.from)!, fine = [...new Set(ids.flatMap((id) => [id, ...descendants(state, id).map((o) => o.id)]))].map((id) => state.objects.get(id)!).filter((o) => o.kind === "mesh" && o.id !== low.id && evaluatedMesh(o).nf)
     if (low.kind !== "mesh" || !low.mesh) bad("target", `"${low.id}" no es una malla.`)
     if (!fine.length) bad("from", "Ahí no hay ninguna malla de la que copiar.")
-    if (![256, 512, 1024, 2048, 4096, 8192].includes(size)) bad("size", "`size` es el lado de las imágenes: 256, 512, 1024, 2048, 4096 u 8192.")
+    if (!CAPTURE_SIZES.includes(size)) bad("size", BAD_CAPTURE_SIZE)
     if (!(typeof shade === "number" && shade >= 0 && shade <= 1)) bad("shade", "`shade` es cuánto se oscurece lo hundido, de 0 a 1.")
     const uv = uvOf(low)
     if (!uv) bad("target", `"${low.id}" no tiene UV: no hay dónde poner las imágenes.`, `Antes, do { ops: [{ op: "uv.unwrap", target: "${low.id}" }] }.`)
     const box = worldBox(state, low), long = Math.max(...boxSize(box)), reach = req.reach ?? 0.02 * long
     if (!(typeof reach === "number" && reach > 0)) bad("reach", "`reach` son los metros que se busca por fuera y por dentro de la ligera.")
     const started = performance.now(), smooth = { ...low, smooth: 180 }, mesh = textureMesh(smooth), slots = (o: Obj) => slotMaterials(state, o)
-    const high = fine.map((o) => { const tri = textureTriangles(o); return { corner: tri.corner, P: tri.P, N: tri.N, slot: tri.triMaterial, world: worldMatrix(state, o), prep: prepareTexture(state, o) } })
-    const got = captureLater().capture({ mesh, tri: textureTriangles(smooth), uv: uv!, world: worldMatrix(state, low) }, high, { size, reach, cut: !!cut, shade: shade > 0 ? 0.12 * long : 0, emits: fine.some((o) => mapsFor(slots(o)).includes("emissive")) })
+    // Una uña o una tela leen su dibujo en la lámina extendida, pero se buscan donde están
+    const high = fine.map((o) => { const tri = textureTriangles(o), real = hasPattern(o) ? shownTriangles(o) : undefined; return { corner: tri.corner, P: tri.P, N: tri.N, slot: tri.triMaterial, world: worldMatrix(state, o), prep: prepareTexture(state, o), ...(real ? { real: { corner: real.corner, P: real.P, N: real.N } } : {}) } })
+    const got = captureLater().capture({ mesh, tri: hasPattern(smooth) ? shownTriangles(smooth) : textureTriangles(smooth), uv: uv!, world: worldMatrix(state, low) }, high, { size, reach, cut: !!cut, shade: shade > 0 ? 0.12 * long : 0, emits: fine.some((o) => mapsFor(slots(o)).includes("emissive")) })
     if (!(got.found > 0)) throw new KultureError("no_effect", `Alrededor de "${low.id}" no se ha encontrado nada de ${fine.map((o) => `"${o.id}"`).slice(0, 4).join(", ")}.`, { path: "from", hint: "Tienen que estar en el mismo sitio, una encima de otra; o sube `reach`." })
     // Lo hundido, algo más oscuro: en un juego no llega ahí la luz que rebota
     if (got.shade && shade > 0) for (let i = 0; i < got.shade.length; i++) { const k = 1 - shade * (1 - got.shade[i] / 255); for (let c = 0; c < 3; c++) got.color[i * 4 + c] = Math.round(got.color[i * 4 + c] * k) }
@@ -2605,8 +2713,8 @@ pour: "fluid.pour { into: 'vaso', like: 'water', level: 0.6, start: 1 }: se ve c
     if (got.emissive) put("emissive", got.emissive, 3)
     // La ligera se queda puesta con ellas, para mirarla y para exportarla
     const name = `${low.id}-captura`, photo = { color: files.color, normal: files.normal, roughness: files.roughness, metallic: files.metallic, project: "uv", size: 1, ...(cut ? { alpha: "cut" } : {}) }
-    const dressed = this.do({ agent: agent.name, label: `Pasar el detalle a ${low.id}`, ops: [...(state.materials.has(name) ? [] : [{ op: "material.create", name }]), { op: "material.update", id: name, layers: [{ name: "captura", set: { photo } }] }, { op: "material.assign", target: low.id, material: name }] }) as { ok: boolean; error?: unknown }
-    return { ok: true, target: low.id, from: fine.map((o) => o.id), size, files, material: name, found: Math.round(got.found * 1000) / 10, millimetresPerPixel: r3(got.texel * 1000), ms: Math.round(performance.now() - started), ...(got.found < 0.97 && !cut ? { warnings: [`Un ${Math.round((1 - got.found) * 100)} % de "${low.id}" no ha encontrado nada delante: sube \`reach\` (ahora ${r3(reach)} m) o acércala a la fina.`] } : {}), ...(dressed.ok ? {} : { dress: dressed.error }) }
+    const dress = { label: `Pasar el detalle a ${low.id}`, ops: [...(state.materials.has(name) ? [] : [{ op: "material.create", name }]), { op: "material.update", id: name, layers: [{ name: "captura", set: { photo } }] }, { op: "material.assign", target: low.id, material: name }] }
+    return { answer: { ok: true, target: low.id, from: fine.map((o) => o.id), size, files, material: name, found: Math.round(got.found * 1000) / 10, millimetresPerPixel: r3(got.texel * 1000), ms: Math.round(performance.now() - started), ...(got.found < 0.97 && !cut ? { warnings: [`Un ${Math.round((1 - got.found) * 100)} % de "${low.id}" no ha encontrado nada delante: sube \`reach\` (ahora ${r3(reach)} m) o acércala a la fina.`] } : {}) }, dress }
   }
   /** `loaded`: el documento que se abre, si ya se ha leído. `save`: con qué se guarda, si puede ir a su ritmo. */
   io(req: Record<string, any> = {}, loaded?: Document, save: typeof saveProject | typeof saveProjectSoon = saveProject) {
@@ -2673,7 +2781,7 @@ pour: "fluid.pour { into: 'vaso', like: 'water', level: 0.6, start: 1 }: se ve c
       this.emit({ type: "sync", reason: "new" })
       return { ok: true, document: this.doc.name, ...(autosaved ? { autosaved } : {}) }
     }
-    const formats = ["glb", "gltf", "fbx", "usdz", "obj", "stl", "3mf", "ply", "bvh", "svg", "wav"], tail = typeof req.file === "string" ? extname(req.file).slice(1).toLowerCase() : ""
+    const formats = ["glb", "gltf", "fbx", "usdz", "obj", "stl", "3mf", "ply", "bvh", "svg", "vdb", "wav"], tail = typeof req.file === "string" ? extname(req.file).slice(1).toLowerCase() : ""
     const format = req.format ?? (tail || "glb")
     if (!formats.includes(format)) throw new KultureError("bad_params", `Formato desconocido: "${format}".`, { path: "format", hint: /^(mp4|mov|avi|webm|mkv|gif|video|vídeo)$/i.test(format) ? "Un vídeo se hace con render { video: true }. help { topic: 'video' }." : `Formatos: ${formats.join(", ")}.` })
     // Siempre con su terminación: sin ella, siete formatos acababan uno encima de otro
@@ -2692,6 +2800,10 @@ pour: "fluid.pour { into: 'vaso', like: 'water', level: 0.6, start: 1 }: se ve c
       const { state } = this.doc, ids = this.asked(req.objects)
       return import("./io/svg-out.ts").then(({ exportSVG }) => written(exportSVG(state, file, ids, req.view)))
     }
+    if (format === "vdb") {
+      const { state } = this.doc, ids = req.objects === undefined || req.objects === null ? undefined : this.asked(req.objects)
+      return import("./io/vdb-out.ts").then(({ exportVDB }) => written(exportVDB(state, file, ids)))
+    }
     if (format === "bvh") {
       const { state } = this.doc, ids = this.asked(req.objects)
       return import("./io/moves.ts").then(({ exportBVH }) => written(exportBVH(state, file, ids, { clip: req.clip, fps: req.fps }, bvhOut().bvhText)))
@@ -2707,7 +2819,7 @@ pour: "fluid.pour { into: 'vaso', like: 'water', level: 0.6, start: 1 }: se ve c
     // Lo que flota en el aire no tiene malla, y estos formatos no lo admiten
     const air = [...state.objects.values()].filter((o) => o.volume && isShown(state, o) && (!ids || ids.includes(o.id))).map((o) => `"${o.id}"`), lines = format === "obj" ? [] : [...state.objects.values()].filter((o) => o.curve && isShown(state, o) && (!ids || ids.includes(o.id))).map((o) => `"${o.id}"`)
     const lost = [...(inFilm?.lost ?? []), ...(hidden.length ? [`${hidden.map((id) => `"${id}"`).join(", ")} ${hidden.length > 1 ? "estaban ocultos y se han exportado" : "estaba oculto y se ha exportado"} porque lo pides por su nombre.`] : []),
-      ...(air.length ? [`${air.slice(0, 8).join(", ")} no ${air.length > 1 ? "van" : "va"} en el archivo: ${format.toUpperCase()} no lleva humo, nubes ni fuego.`] : []),
+      ...(air.length ? [`${air.slice(0, 8).join(", ")} no ${air.length > 1 ? "van" : "va"} en el archivo: ${format.toUpperCase()} no lleva humo, nubes ni fuego. Aparte, con format: "vdb".`] : []),
       ...(lines.length ? [`${lines.slice(0, 8).join(", ")} no ${lines.length > 1 ? "van" : "va"} en el archivo: ${lines.length > 1 ? "son curvas" : "es una curva"}, sin grosor. Para que ${lines.length > 1 ? "vayan" : "vaya"}, haz un tubo con ${lines.length > 1 ? "cada una" : "ella"}: mesh.tube { path: { curve } }.`] : [])]
     const done = <T extends { file: string }>(r: T, extra: Record<string, unknown> = {}): Record<string, unknown> => {
       this.emit({ type: "file", agent: agent.name, color: agent.color, label: `Exportado ${r.file}` })
@@ -2822,6 +2934,10 @@ pour: "fluid.pour { into: 'vaso', like: 'water', level: 0.6, start: 1 }: se ve c
     }
   }
   /** Lo que el visor sabe de un agente. */
+  /** Quién está aquí ahora y qué hace, para quien mire desde otro Kulture. */
+  faces(): { name: string; color: string; shape: string; current: string | null }[] {
+    return [...this.agents.values()].filter((a) => a.name !== "kulture" && this.present(a)).map(({ name, color, shape, current }) => ({ name, color, shape, current }))
+  }
   private card = (a: Agent) => ({ ...a, holds: this.claims.of(this.doc, a.name), here: this.present(a) })
 
   /** Dos programas iguales llegan con el mismo nombre, el de su cliente: el segundo se llama «claude-code-2», y cada uno deshace y reserva lo suyo. */
@@ -2971,6 +3087,7 @@ pour: "fluid.pour { into: 'vaso', like: 'water', level: 0.6, start: 1 }: se ve c
     await this.shelf.close()
     await restAhead()
     for (const f of this.films.values()) f.shoot.cancel()
+    this.window?.drop()
     await this.renderer?.close()
     await (await import("./gpu/device.ts")).closeGpu(this)
   }

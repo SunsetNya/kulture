@@ -61,7 +61,7 @@ export function specOf(file: string, bits: unknown, compress: unknown): Spec {
 
 /** Una franja: lo que haga falta para el formato. `eight` y `sixteen`, RGBA de pantalla sin premultiplicar; `light`, RGBA lineal y premultiplicada; `layers`, los canales de más de un EXR. */
 export type Band = { rows: number; eight?: Uint8Array; sixteen?: Uint16Array; light?: Float32Array; layers?: readonly ExrChannel[] }
-export type Shape = { width: number; height: number; /** Lleva opacidad. */ alpha: boolean; /** Lo que va apuntado en un EXR. */ notes?: Record<string, Attribute>; /** Cómo se llaman los canales de más de un EXR, y cómo se guardan: hay que saberlo antes de empezar. */ layers?: readonly { name: string; as?: "half" | "float" | "uint" }[]; /** Cómo se llama en él la imagen: "ViewLayer.Combined.", si va con otras capas. */ main?: string }
+export type Shape = { width: number; height: number; /** Lleva opacidad. */ alpha: boolean; /** Los datos XMP de un PNG o un JPEG (los de una foto de 360°). */ xmp?: string; /** Lo que va apuntado en un EXR. */ notes?: Record<string, Attribute>; /** Cómo se llaman los canales de más de un EXR, y cómo se guardan: hay que saberlo antes de empezar. */ layers?: readonly { name: string; as?: "half" | "float" | "uint" }[]; /** Cómo se llama en él la imagen: "ViewLayer.Combined.", si va con otras capas. */ main?: string }
 
 const chunk = (type: string, ...data: Uint8Array[]): Buffer => {
   const body = Buffer.concat([Buffer.from(type, "latin1"), ...data]), out = Buffer.alloc(8 + body.length)
@@ -155,6 +155,7 @@ export class PictureFile {
     head[9] = alpha ? 6 : 2
     this.put(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
     this.put(chunk("IHDR", head))
+    if (this.shape.xmp) this.put(chunk("iTXt", Buffer.from("XML:com.adobe.xmp\0\0\0\0\0", "latin1"), Buffer.from(this.shape.xmp, "utf8")))
     let sum = 1, last: Uint8Array | null = null, first = true
     const stride = width * bytes
     this.take = ({ rows, eight, sixteen }) => {
@@ -176,7 +177,13 @@ export class PictureFile {
     if (Math.max(width, height) > 65535) throw new KultureError("unsupported", `Un JPEG no pasa de 65535 puntos de lado, y esta mide ${width} × ${height}.`, { path: "file", hint: "Guárdala en .png, .tif o .exr." })
     const { encodeJPEG } = await import("./jpeg.ts"), all = new Uint8Array(width * height * 3)
     this.take = ({ rows, eight }) => all.set(packed(eight!, width * rows, 3, false), this.y * width * 3)
-    this.end = () => this.put(encodeJPEG(width, height, all, 3, this.spec.quality))
+    this.end = () => {
+      const made = encodeJPEG(width, height, all, 3, this.spec.quality), { xmp } = this.shape
+      if (!xmp) return this.put(made)
+      // Detrás de la marca del principio, como todos
+      const data = Buffer.concat([Buffer.from("http://ns.adobe.com/xap/1.0/\0", "latin1"), Buffer.from(xmp, "utf8")]), head = Buffer.from([0xff, 0xe1, (data.length + 2) >> 8, (data.length + 2) & 255])
+      for (const part of [made.subarray(0, 2), head, data, made.subarray(2)]) this.put(part)
+    }
   }
   private async webp(): Promise<void> {
     const { width, height, alpha } = this.shape, { quality } = this.spec

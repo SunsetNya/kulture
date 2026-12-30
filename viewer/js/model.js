@@ -3,9 +3,10 @@
 
 import * as THREE from "three"
 import { airMesh } from "./air.js"
-import { bus } from "./dom.js"
+import { $, bus } from "./dom.js"
 import { flocksIn } from "./flocks.js"
-import { fitStage, onDraw, OVERLAY, renderer, sceneBox, stir, wake, world } from "./stage.js"
+import { at } from "./place.js"
+import { camera, fitStage, onDraw, OVERLAY, renderer, sceneBox, setProbe, stir, wake, world } from "./stage.js"
 
 /** id → { rec, mesh, wire, shape, bones, token } */
 export const objects = new Map()
@@ -28,7 +29,7 @@ async function pull(url, line = first) {
   while (going >= (line === later ? 4 : LANES)) await new Promise((go) => line.push(go))
   going++
   try {
-    const res = await fetch(url)
+    const res = await fetch(at(url))
     if (!res.ok) return null
     const buf = await res.arrayBuffer()
     if ((res.headers.get("Content-Type") ?? "").includes("json")) throw new Error(JSON.parse(new TextDecoder().decode(buf)).error?.message ?? "El motor no ha podido.")
@@ -559,8 +560,7 @@ export function measure() {
 
 // ------------------------------------------------------------------ qué pieza hay bajo el ratón
 const ray = new THREE.Raycaster(), point = new THREE.Vector2()
-/** La pieza que hay en un punto de la ventana, o null. */
-export function pieceAt(x, y, camera, width, height) {
+function hitAt(x, y, camera, width, height) {
   point.set((x / width) * 2 - 1, 1 - (y / height) * 2)
   ray.setFromCamera(point, camera)
   let best = null
@@ -570,9 +570,15 @@ export function pieceAt(x, y, camera, width, height) {
     if (!(d < Infinity) || (best && d > best.distance)) break
     e.mesh.matrixWorld.copy(e.mesh.matrix)
     const hit = ray.intersectObject(e.mesh, false)[0]
-    if (hit && (!best || hit.distance < best.distance)) best = { id: e.rec.id, distance: hit.distance }
+    if (hit && (!best || hit.distance < best.distance)) best = { id: e.rec.id, distance: hit.distance, point: hit.point.clone() }
   }
-  return best?.id ?? null
+  return best
+}
+/** La pieza que hay en un punto de la ventana, o null. */
+export const pieceAt = (...where) => hitAt(...where)?.id ?? null
+{
+  const canvas = $("canvas")
+  setProbe((x, y) => hitAt(x, y, camera, canvas.clientWidth, canvas.clientHeight)?.point ?? null)
 }
 
 // ------------------------------------------------------------------ curvas

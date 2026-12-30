@@ -65,7 +65,7 @@ export class Wear {
   async bake(gpu: Gpu, buffers: { verts: RemoteBuffer; corners: RemoteBuffer; rests: RemoteBuffer }): Promise<void> {
     if (!this.jobs.length) return
     const { device: d } = this, read = "read-only-storage", layout = d.createBindGroupLayout({ entries: ([[4, read], [5, read], [17, read], [20, read], [22, "uniform"], [23, "storage"]] as const).map(([binding, type]) => ({ binding, buffer: { type } })) })
-    const code = `enable wgpu_ray_query;\n${shaderText(["oct", "scene", "sampler", "photo", "texture", "motion", "lamps-near", "lights", "face", "rays", "mesh", "bake"])}`
+    const code = `enable wgpu_ray_query;\n${shaderText(["oct", "lens", "scene", "sampler", "photo", "texture", "motion", "lamps-near", "lights", "face", "rays", "mesh", "bake"])}`
     const pipe = await compile(gpu, "cantos", code, "bake", d.createPipelineLayout({ bindGroupLayouts: [layout] }))
     // Un campo cada vez: entre todos pesan cientos de megas, y no hacen falta a la vez
     const byField = new Map<EdgeFieldData, Job[]>()

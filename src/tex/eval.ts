@@ -4,6 +4,7 @@
 // Su gemelo de la GPU es src/gpu/wgsl/texture.wgsl: los dos parten de la misma forma intermedia.
 // Las coordenadas que recibe van en ESPACIO DE PATRÓN (metros reales del objeto); ver TexEval en types.ts.
 
+import { done, spends } from "./reckon.ts"
 import { noise3, cells, hashU32, roundDots } from "./noise.ts"
 import { edgesAt } from "./edgefield.ts"
 import { type FieldNode, type LayerIR, type PiecesIR, type SlotIR, BREAKUP, equalize, lowerTexture, pieceAt, ringProfile, ringTone, ringYears, slubAt, smoothstep as smooth, tileAt, warpedFbm, weaveAt } from "./ir.ts"
@@ -267,6 +268,24 @@ function build(n: FieldNode): Field {
     case "power": {
       const a = build(n.a), e = n.e
       return (px, py, pz, nx, ny, nz, tri, lod) => Math.pow(a(px, py, pz, nx, ny, nz, tri, lod), e)
+    }
+    case "reckon": {
+      const fields = n.fields.map(build), stack = new Float64Array(16), slots = new Float64Array(Math.max(1, n.slots)), code = n.steps
+      return (px, py, pz, nx, ny, nz, tri, lod) => {
+        let sp = 0
+        for (let i = 0; i < code.length; i++) {
+          const s = code[i]
+          if ("deed" in s) { const k = spends(s.deed); sp -= k; stack[sp] = done(s.deed, stack[sp], stack[sp + 1], stack[sp + 2]); sp++ }
+          else if ("put" in s) stack[sp++] = s.put
+          else if ("at" in s) stack[sp++] = s.at === 0 ? px : s.at === 1 ? py : s.at === 2 ? pz : s.at === 3 ? nx : s.at === 4 ? ny : nz
+          else if ("field" in s) stack[sp++] = fields[s.field](px, py, pz, nx, ny, nz, tri, lod)
+          else if ("keep" in s) slots[s.keep] = stack[sp - 1]
+          else if ("stash" in s) slots[s.stash] = stack[--sp]
+          else stack[sp++] = slots[s.take]
+        }
+        const v = stack[0]
+        return v > 0 ? (v < 1 ? v : 1) : 0
+      }
     }
     case "fade": {
       const a = build(n.a), mean = n.mean

@@ -69,15 +69,12 @@ fn drift(@builtin(global_invocation_id) id: vec3u) {
   let i = id.y * W.width + id.x;
   let a = data[S.env + 25u];
   TIME = 0.5;
-  let c = seatNow(TIME);
-  let q = vec2f(c.tanX * ((f32(id.x) + 0.5) / f32(W.width) * 2.0 - 1.0 + S.shift.x), c.tanY * (1.0 - (f32(id.y) + 0.5) / f32(W.height) * 2.0 + S.shift.y));
-  var ro = c.eye;
-  var d = c.fwd;
-  if ((S.flags & F_ORTHO) != 0u) { ro += c.right * q.x + c.up * q.y; }
-  else {
-    let r = unbentBy(S.bend, q);
-    d = normalize(c.fwd + c.right * r.x + c.up * r.y);
-  }
+  let c = glassOf(seatNow(TIME));
+  let g = (vec2f(id.xy) + 0.5) / vec2f(f32(W.width), f32(W.height));
+  let line = lineOf(c, g, sideOf(c, g));
+  if (!line.lit) { return; }
+  let ro = line.o;
+  let d = line.d;
   // En un vídeo la película guarda la distancia tal cual, no sumada
   let o = i * FILM_STRIDE;
   let got = driftAlong(a, ro, d, select(1e6, film[o + 12u], film[o + 14u] > 0.0));

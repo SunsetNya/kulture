@@ -23,12 +23,14 @@
 //   · Exposición: factor = 2^EV antes de la curva de tono. En three: renderer.toneMappingExposure = 2^EV.
 //   · Curva "agx" = AgXToneMapping de three, la de Blender por defecto; "neutral" = Khronos PBR Neutral (NeutralToneMapping de three); "filmic" = ACES de Hill con el ×1/0.6 de three.
 
+import type { Night } from "../render/night.ts"
 import type { LayerDef } from "./layers.ts"
 import type { Title } from "./title.ts"
 import { DEFAULT_MIX, type Mixdown, type Sound } from "./sound.ts"
 import type { Vec3 } from "../math/vec.ts"
 import type { DrawnSheet } from "../draw/pens.ts"
 import type { Collections } from "./collections.ts"
+import type { Footage } from "../tex/types.ts"
 import type { Motion } from "./motion.ts"
 import type { GasFilm } from "../gas/film.ts"
 
@@ -86,6 +88,12 @@ export type CameraDef = {
   readonly ortho?: number | null
   /** Lo que la lente dobla las rectas (core/eye.ts, `Bend`). null = nada. */
   readonly bend?: readonly [k1: number, k2: number] | null
+  /** Ojo de pez: los grados que abarca de esquina a esquina; con `circle`, los de su círculo entero, con negro alrededor. */
+  readonly fisheye?: { readonly degrees: number; readonly circle: boolean } | null
+  /** Lente corrida sin girar la cámara: a la derecha y hacia arriba, en partes del lado mayor de la imagen. */
+  readonly shift?: readonly [number, number] | null
+  /** Las verticales salen rectas: la cámara se queda a nivel y es la lente la que se corre hasta lo que mira (core/eye.ts). */
+  readonly upright?: boolean
   /** Giro sobre su eje en grados, para volver a apuntarla igual. La orientación de verdad es la del objeto. */
   readonly roll?: number
   /** La foto que se hizo desde aquí: con ella se compara el modelo (camera.match). */
@@ -104,6 +112,8 @@ export type CameraPhoto = {
   readonly target: readonly string[] | null
   /** Lo que se sabe del sujeto y de la cámara, para volver a ajustarla: metros de alto o de ancho, y la focal en mm. */
   readonly known?: { readonly height?: number; readonly width?: number; readonly lens?: number }
+  /** Si es un vídeo (camera.track): sus fotogramas. Entonces `image` es el primero. */
+  readonly video?: Footage
 }
 
 export type EnvironmentPreset = "studio" | "soft" | "sky" | "color" | "image"
@@ -159,6 +169,8 @@ export type SkySun = {
   readonly polarizer?: number
   /** Nubes altas (ver src/render/cirrus.ts). */
   readonly clouds?: Clouds
+  /** Estrellas y luna (src/render/night.ts). */
+  readonly night?: Night
   /** Si se puso por la hora: de aquí salen la altura y el rumbo. `day`: del año, de 1 a 365; `north`: hacia dónde está el norte, como `azimuth`. */
   readonly when?: { readonly hour: number; readonly day: number; readonly latitude: number; readonly north: number; /** Con ellas la hora es la del reloj de ese sitio: los grados al este de Greenwich, y las horas de su huso. */ readonly longitude?: number; readonly utc?: number }
 }

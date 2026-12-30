@@ -377,6 +377,18 @@ test("si un ayudante se para se dice, el documento queda como estaba y el siguie
   assert.deepEqual([...k.doc.state.objects.keys()], ["caja", "luego"])
 })
 
+test("una captura pedida al servidor deja la pieza ligera en la escena, vestida, y se guarda con ella", async () => {
+  const { k, desk } = fresh(), solo = new Kulture(root()), hacer = [{ op: "material.create", name: "rojo", color: "#c02010" }, { op: "mesh.sphere", name: "fina", radius: 0.5, segments: 64, at: [0, 0, 1], material: "rojo" }]
+  open.push(solo); assert.ok((await desk.do({ agent: "ana", ops: hacer } as any)).ok); solo.do({ agent: "ana", ops: hacer } as any)
+  const pide = { agent: "ana", action: "capture", target: "ligera", from: ["fina"], faces: 400, size: 256 }, r = await desk.io(pide), igual = solo.io(pide) as Record<string, any>
+  assert.equal(r.ok, true); assert.equal(r.found, igual.found); assert.deepEqual(r.triangles, igual.triangles); assert.deepEqual(r.files, igual.files)
+  const o = k.doc.state.objects.get("ligera")!; assert.ok(o, "la ligera está en la escena"); assert.deepEqual(o.materials, [r.material]); assert.ok(k.doc.state.materials.has(r.material)); assert.deepEqual([...k.doc.state.objects.keys()], [...solo.doc.state.objects.keys()])
+  // Otra vez, sobre la que ya hay: solo cambia su ropa
+  await desk.do({ agent: "ana", ops: [{ op: "material.assign", target: "ligera", material: "rojo" }] } as any); await desk.io({ agent: "ana", action: "capture", target: "ligera", from: ["fina"], size: 256 }); assert.deepEqual(k.doc.state.objects.get("ligera")!.materials, [r.material])
+  // Y lo que no se puede pedir se dice igual, sin dejar nada a medias
+  await assert.rejects(desk.io(pide), (e: any) => /Ya hay un objeto/.test(e.message)); await assert.rejects(desk.io({ ...pide, target: "otra", size: 77 }), /512/); assert.equal(k.doc.state.objects.has("otra"), false)
+  await desk.io({ agent: "ana", action: "save", file: "con-ligera" }); const otro = new Kulture(k.root); open.push(otro); otro.io({ action: "open", file: "con-ligera" }); assert.ok(otro.doc.state.objects.has("ligera"))
+})
 test("guardar guarda lo que había al pedirlo: lo que se haga mientras tanto sigue sin guardar", async () => {
   const { k, desk } = fresh()
   await desk.do({ agent: "ana", script: EVERYTHING })

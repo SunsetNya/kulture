@@ -15,6 +15,7 @@ import type { CornerSel } from "../mesh/corners.ts"
 import type { BoolMode, OpenAs } from "../mesh/boolean.ts"
 import { type CurveDef, walkCurve } from "../mesh/curve.ts"
 import { maskAtVertices, pushOut } from "../mesh/displace.ts"
+import type { Sea } from "../mesh/sea.ts"
 import { type Build, type Wave, between, builtFaces, waved, weightsOn } from "../mesh/partial.ts"
 import type { Stamp } from "../mesh/imprint.ts"
 import { type Cage, lattice } from "../mesh/lattice.ts"
@@ -38,6 +39,7 @@ import { derived } from "./attic.ts"
 import { lazily } from "./lazy.ts"
 
 const fine = lazily(import.meta.url)<typeof import("../mesh/fine.ts")>("../mesh/fine.ts")
+const seaLater = lazily(import.meta.url)<typeof import("../mesh/sea.ts")>("../mesh/sea.ts")
 const bevelLater = lazily(import.meta.url)<typeof import("../mesh/bevel.ts")>("../mesh/bevel.ts")
 const cornersLater = lazily(import.meta.url)<typeof import("../mesh/corners.ts")>("../mesh/corners.ts")
 const graft = lazily(import.meta.url)<typeof import("../mesh/graft.ts")>("../mesh/graft.ts")
@@ -105,11 +107,12 @@ export type Modifier = { readonly name?: string } & (
   | ({ type: "imprint"; outline: unknown; drawing: readonly Region[]; /** `turn`: con cuántos grados se colocó; lo que se haya girado después lo gira el dibujo en su sitio. */ stamp: Stamp & { readonly unit: number; readonly turn?: number }; turn: number; wrap?: boolean; through: boolean; depth?: number; faces?: FaceSel; tag: string } & Paint)
   | { type: "slice"; axis: Axis; at: readonly number[]; clear?: "above" | "below"; cap: boolean; faces?: FaceSel }
   | ({ type: "wave" } & Wave)
+  | ({ type: "sea" } & Sea)
   | ({ type: "build" } & Build & { frame?: Mat4 })
 )
 /** Los que solo mueven puntos admiten mandar a medias (`strength`) y no en todas partes por igual (`where`, una máscara). `frame`: de la malla al espacio donde se lee. */
 type Partly = { readonly strength?: number; readonly where?: Layer["mask"]; readonly frame?: Mat4 }
-export const PARTLY: readonly string[] = ["curve", "displace", "deform", "lattice", "wrap", "smooth", "wave"]
+export const PARTLY: readonly string[] = ["curve", "displace", "deform", "lattice", "wrap", "smooth", "wave", "sea"]
 
 export type ModifierType = Modifier["type"]
 type Of<T extends ModifierType> = Extract<Modifier, { type: T }>
@@ -382,6 +385,7 @@ const APPLY: { [K in ModifierType]: (s: Given, m: Of<K>) => Step } = {
     return { mesh: at.reduce((x, v) => { const from: number[] = []; return round(edit.slicePlane(x, on(v), on(1), { mask: faces(x, m.faces), clear: m.clear, cap: m.cap && capped, from }), x, from) }, s.mesh) }
   },
   wave: (s, m) => moved(s, waved(s.mesh, m), [], true),
+  sea: (s, m) => moved(s, seaLater().seaOn(s.mesh, m), [], true),
   build(s, m) {
     const on = builtFaces(s.mesh, m, m.frame), n = edit.countMask(on)
     return n === s.mesh.nf ? s : both(s, (x) => edit.deleteFaces(x, on.map((v) => 1 - v) as Uint8Array))
@@ -587,6 +591,9 @@ export function bakedMods(mods: readonly Modifier[], m: Mat4): readonly Modifier
         if (!plain) return null
         out.push({ ...mod, height: mod.height * k, length: mod.length * k, ...(mod.center ? { center: m4.point(m, mod.center) } : {}), ...(mod.fade !== undefined ? { fade: mod.fade * k } : {}) })
         break
+      case "sea":
+        // El viento y las olas se miden en metros del mundo: otra escala u otro giro serían otro mar
+        return null
       case "build":
         // Por un eje, el orden sale de dónde está cada cara: girada sería otro
         if (mod.order.length < 3 && !plain) return null

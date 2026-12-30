@@ -421,7 +421,7 @@ defineOp({
 // ------------------------------------------------------------------ punto a punto
 
 /** Lo más que puede traer una malla escrita a mano. */
-const MOST_POINTS = 400_000
+const MOST_POINTS = 1_600_000
 /** Las UV de una malla hecha por filas: U a lo largo de la fila y V de fila en fila. La que se cierra llega al final entera (de 0,9 a 1, no de 0,9 a 0). */
 function alongRows(mesh: PolyMesh, at: readonly number[][], cells: readonly [number, number][], p: Record<string, any>): Float32Array {
   const times = p.uv === true ? [1, 1] : p.uv

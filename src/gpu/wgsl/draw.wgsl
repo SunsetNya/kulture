@@ -47,12 +47,10 @@ fn packB(c: vec3f, inked: f32) -> u32 { return pack2x16float(vec2f(min(c.z, 6500
 
 struct Sight { ro: vec3f, rd: vec3f }
 fn sightAt(gx: f32, gy: f32) -> Sight {
-  let u = gx / f32(D.gw) * 2.0 - 1.0 + S.shift.x;
-  let v = 1.0 - gy / (f32(S.height) * f32(D.fine)) * 2.0 + S.shift.y;
-  let r = unbentBy(S.bend, vec2f(S.tanX * u, S.tanY * v));
-  let side = S.right * r.x + S.up * r.y;
-  if ((S.flags & F_ORTHO) != 0u) { return Sight(S.eye + side, S.fwd); }
-  return Sight(S.eye, normalize(S.fwd + side));
+  let c = glassOf(Seat(S.eye, S.tanX, S.right, S.tanY, S.up, S.fwd));
+  let g = vec2f(gx / f32(D.gw), gy / (f32(S.height) * f32(D.fine)));
+  let line = lineOf(c, g, sideOf(c, g));
+  return Sight(line.o, line.d);
 }
 
 @compute @workgroup_size(8, 8)

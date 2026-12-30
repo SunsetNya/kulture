@@ -2,7 +2,7 @@
 // campos de aristas. Se hace en varios hilos (o sale del disco) mientras este sigue atendiendo. Lo que aquí no se prepare no se pierde:
 // quien lo necesite lo hace en el momento, como siempre.
 
-import { type Cut, type Material, type Obj, type State, adoptTextureTriangles, isMorphed, neutralMesh, textureMatrix, textureMesh, textureTodo, textureTriangles, bends, meshed, tiltTodo, worldMatrix } from "../core/doc.ts"
+import { type Cut, type Material, type Obj, type State, adoptTextureTriangles, isMorphed, neutralMesh, textureMatrix, textureMesh, textureTodo, textureTriangles, bends, flexed, meshed, tiltTodo, worldMatrix } from "../core/doc.ts"
 import { coming } from "../rig/slopes.ts"
 import { catchUp, madeOf, offer, splitWork } from "../core/common.ts"
 import { gid } from "../core/ident.ts"
@@ -102,7 +102,7 @@ export async function ready(state: State, objects: Iterable<Obj>, { trees = true
   const later = means && !trees, bending = (objs: readonly Obj[]): Obj[] => objs.filter((o, i) => !later && bends(o) && objs.findIndex((x) => x.skin?.w === o.skin!.w && x.skin.idx === o.skin!.idx) === i)
   // Lo que está sin empezar va entero de una vez
   const first = cut([...groups].flatMap(([mesh, by]) => [...by].filter(([smooth]) => !hasTriangles(mesh, smooth)).map(([smooth, objs]) => ({
-    name: `malla ${gid(mesh)} ${smooth}`, mesh, bends: bending(objs), work: { skins: bending(objs).map(({ skin }) => ({ idx: lend(skin!.idx), w: lend(skin!.w) })), mesh: flat(mesh), smooth, tree: trees && objs.some((o) => !isMorphed(o)), open: open(objs), users: users(objs.filter((o) => textureMesh(o) === mesh)) },
+    name: `malla ${gid(mesh)} ${smooth}`, mesh, bends: bending(objs), work: { skins: bending(objs).map((o) => flexed(o)!).map(({ idx, w }) => ({ idx: lend(idx), w: lend(w) })), mesh: flat(mesh), smooth, tree: trees && objs.some((o) => !isMorphed(o)), open: open(objs), users: users(objs.filter((o) => textureMesh(o) === mesh)) },
     done: () => hasTriangles(mesh, smooth), adopt: (tri) => adoptTriangles(mesh, smooth, tri),
   }))))
   // Mientras, este hilo no tiene nada que hacer: que vaya midiendo lo fina que es cada pieza por la que pasea la luz
