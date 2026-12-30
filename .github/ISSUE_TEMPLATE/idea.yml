@@ -1,0 +1,8 @@
+name: Idea
+description: "Something Kulture should be able to do (English or Spanish)"
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes: { label: "What would you like to make, and what is missing?" }
+    validations: { required: true }
