@@ -27,7 +27,6 @@ export const session = {
   name: "",
   dirty: false,
   /** Alguna IA ha hecho algo hace poco. */
-  awake: false,
   /** Operaciones que lleva el documento. */
   ops: 0,
   /** Pasos del documento: { seq, label, agent, time, ops, current } */
@@ -111,7 +110,7 @@ function follow(s) {
   if (other || s.doc !== session.doc) steps.clear()
   if (other) forget()
   for (const a of s.agents) if (isAgent(a.name)) meet(a)
-  Object.assign(session, { engine: s.engine, doc: s.doc, name: s.document, dirty: !!s.dirty, history: s.history, awake: s.agents.some((a) => isAgent(a.name) && Date.now() - a.lastSeen < 120e3) })
+  Object.assign(session, { engine: s.engine, doc: s.doc, name: s.document, dirty: !!s.dirty, history: s.history })
   recount()
   return other
 }
@@ -184,7 +183,7 @@ async function drain() {
 }
 
 async function handle(e) {
-  if (e.type === "agent") return void (isAgent(e.agent.name) && meet(e.agent), bus.emit("agents"), bus.emit("holds"))
+  if (e.type === "agent") return void (isAgent(e.agent.name) && meet(e.agent), bus.emit("agents"), bus.emit("holds"), bus.emit("session"))
   if (e.type === "sync") {
     if (session.mode === "live") return loadLive()
     if (session.mode === "replay") return goLive()
@@ -232,7 +231,6 @@ function busyWith(a, what, ms) {
 
 async function operation(e) {
   session.ops++
-  session.awake = true
   const a = meet({ name: e.agent, color: e.color, shape: who(e.agent).shape })
   a.ops++
   busyWith(a, e.label, 2200)

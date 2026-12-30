@@ -32,6 +32,8 @@ test("cada texto del visor está en los dos idiomas, y no sobra ninguno", () => 
     used.add(key)
   }
   for (const [, inside] of code.matchAll(/\bsay\(((?:[^()"]|"[^"]*"|\([^()]*\))*)\)/g)) for (const [, s] of inside.matchAll(/"([^"]*[A-Za-zÁ-ú]{2,}[^"]*)"/g)) if (!/^(old|live|look|project|replay|ready|available|cancelled|component)$/.test(s)) used.add(s)
+  // Lo escrito a pelo entre etiquetas no pasa por el diccionario: tiene que ir con say
+  assert.deepEqual([...code.matchAll(/>([^<>${}`"'=]*[a-zá-ú]{3,}[^<>${}`"'=]*)<\//g)].map(([, s]) => s.trim()).filter((s) => s && !/^(Kulture)$/.test(s)), [], "texto suelto en un módulo")
   // Cómo se llama cada operación, tal como sale en la actividad
   for (const f of readdirSync(join(here, "src", "ops"))) for (const [, s] of read("src", "ops", f).matchAll(/^\s*label: "([^"]+)"/gm)) used.add(s)
   assert.deepEqual([...used].filter((s) => !known.has(s) && !RULES.some(([re]) => re.test(s))), [], "sin traducir")

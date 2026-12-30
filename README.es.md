@@ -82,9 +82,13 @@ Abre PowerShell y pega esto:
 irm https://github.com/SunsetNya/kulture/releases/latest/download/install.ps1 | iex
 ```
 
-Después abre una **conversación nueva** en tu IA y pídele:
+Después abre una **conversación nueva** en tu IA y pégale esto (también está en la pantalla de inicio de Kulture, listo para copiar):
 
-> Hazme en Kulture una radio antigua de madera y un render
+```text
+Conéctate a Kulture con la herramienta kulture_session: preséntate con tu nombre y dime cuándo puedo pedirte un modelo.
+```
+
+Su nombre sale en Kulture en cuanto se conecta. Ya puedes pedirle algo: «hazme una radio antigua de madera y un render».
 
 Ya está. No hace falta ser administrador ni instalar nada antes. Para verla trabajar, abre el acceso directo **Kulture**.
 

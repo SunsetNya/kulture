@@ -31,17 +31,23 @@ const nobody = { name: "", color: "#8f86a8", shape: "cube" }
 export function meet(rec) {
   let a = agents.get(rec.name)
   if (!a) {
-    a = { name: rec.name, color: rec.color ?? nobody.color, shape: rec.shape ?? "cube", ops: 0, current: null, focus: null, seen: 0, pulse: [], holds: [] }
+    a = { name: rec.name, color: rec.color ?? nobody.color, shape: rec.shape ?? "cube", ops: 0, current: null, focus: null, seen: 0, pulse: [], holds: [], here: false, came: 0 }
     agents.set(rec.name, a)
     bus.emit("agent", a)
   }
   if (rec.color) a.color = rec.color
   if (rec.shape) a.shape = rec.shape
   if (rec.holds) a.holds = rec.holds
+  if (rec.here !== undefined) {
+    if (rec.here && !a.here) a.came = Date.now()
+    a.here = rec.here
+  }
   return a
 }
 /** Apunta que una IA ha hecho `n` cosas en ese momento. */
 export const worked = (a, n = 1, time = Date.now()) => void a.pulse?.push({ time, n })
+/** Las que están conectadas ahora, primero la última que ha llegado. */
+export const connected = () => [...agents.values()].filter((a) => a.here).sort((a, b) => b.came - a.came)
 /** Se han ido todas: el motor es otro. */
 export function forget() {
   for (const a of agents.values()) bus.emit("gone", a)

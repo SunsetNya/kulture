@@ -27,7 +27,7 @@ Ocho acciones:
 | `history` | `undo` y `redo` (**tus** pasos, aunque otro haya trabajado después), `goto`, `checkpoint`, `restore`, `list`. |
 | `render` | La imagen FINAL (trazador de caminos): materiales con sus capas, luces, sombras y reflejos. Devuelve la imagen y números para juzgarla. Tarda segundos. Con `video: true`, un MP4 de la escena en movimiento o de una vuelta alrededor. |
 | `io` | `save`, `open`, `new`, `export` (glb, fbx, usdz, obj, stl, 3mf, ply). El glb lleva las texturas horneadas y todo lo que se mueve: la escena entera y cada animación suelta. Los archivos van siempre dentro de `proyectos/`. |
-| `session` | Preséntate con tu nombre: te da un color en el visor. Con más agentes en el documento, `reserve` protege lo que llevas entre manos y `release` lo suelta. |
+| `session` | **Lo primero si te piden que te conectes**: preséntate con tu nombre; la persona te ve al momento en el visor, con tu color. Con más agentes en el documento, `reserve` protege lo que llevas entre manos y `release` lo suelta. |
 
 Convenciones (no cambian): metros; Z arriba; **-Y es el frente**; +X es la derecha en la vista frontal, es decir,
 **la izquierda anatómica de un personaje** (por eso `brazo.l` va en +X, igual que en Blender); ángulos en grados.

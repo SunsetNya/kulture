@@ -195,6 +195,9 @@ h1 { margin: 0 18px 0 10px; font-size: 25px; font-weight: 700; letter-spacing: -
 .agent__who b { font-size: 15.5px; font-weight: 700; }
 .agent__who span { color: var(--soft); }
 .agent__ops { display: flex; align-items: center; gap: 9px; height: 32px; padding: 0 12px; border-radius: 999px; font-size: 16px; font-weight: 700; color: color-mix(in oklab, var(--c), #fff 30%); background: color-mix(in srgb, var(--c) 17%, transparent); }
+.agent__ops:empty { display: none; }
+/* Donde irían las IAs, cuando no hay ninguna */
+.agent.is-join { --c: var(--violet); }
 .pulse { width: 36px; height: 12px; fill: var(--c); }
 .more { padding: 2px 18px; color: var(--soft); }
 
@@ -236,13 +239,15 @@ h1 { margin: 0 18px 0 10px; font-size: 25px; font-weight: 700; letter-spacing: -
 
 /* ---------------------------------------------------------------- centro */
 #middle { grid-area: middle; display: grid; place-items: center; min-height: 0; }
-#starting { color: var(--soft); font-size: 16px; text-shadow: 0 1px 8px var(--night); }
+#starting { font-size: 20px; font-weight: 600; text-align: center; text-wrap: balance; text-shadow: 0 1px 8px var(--night); }
 /* Sin nada que ver sobran los mandos: solo la marca, la bienvenida y, si hay alguien, las IAs */
 .is-empty :is(#views, #stats, #left, #bottom, #render), .is-empty #activity:has(.nothing) { display: none; }
+.is-empty #agents { display: none; }
 .is-empty #middle { grid-area: 2 / 1 / -1 / -1; }
 #welcome { width: min(700px, 100vw - 2 * var(--right) - 96px); max-height: 100%; padding: 4px; text-align: center; overflow: auto; }
 #welcome h2 { font-size: 34px; letter-spacing: -.02em; line-height: 1.2; }
 #welcome > p { max-width: 46ch; margin: 10px auto 0; color: var(--soft); font-size: 16.5px; text-wrap: balance; }
+#welcome .welcome__hint { font-size: 14px; }
 #welcome h3 { margin: 44px 0 14px; color: var(--soft); font-weight: 600; }
 #welcome-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 #example { display: inline-flex; align-items: center; gap: 14px; max-width: 100%; margin-top: 24px; padding: 6px 6px 6px 20px; border-radius: 999px; font-size: 15px; background: rgb(168 139 235 / .16); box-shadow: inset 0 0 0 1px rgb(200 180 255 / .26); transition: background-color .18s, transform .16s var(--ease); }

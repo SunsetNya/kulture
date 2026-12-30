@@ -71,7 +71,7 @@ const TOOLS = [
   },
   {
     name: "kulture_session",
-    description: "Preséntate con tu nombre de agente: recibes un color en el visor y ves qué otros agentes están trabajando en el documento y qué tienen reservado. Si no eres el único, reserva lo que vayas a tocar: reserve: ['personaje'] (con todo lo que cuelga de él) y release al acabar.",
+    description: "Connect to Kulture: call this first when the user asks you to connect, with your name in `agent`. — Conéctate: es lo primero si la persona te pide que te conectes a Kulture. Preséntate con tu nombre de agente: recibes un color en el visor y ves qué otros agentes están trabajando en el documento y qué tienen reservado. Si no eres el único, reserva lo que vayas a tocar: reserve: ['personaje'] (con todo lo que cuelga de él) y release al acabar.",
     inputSchema: obj({
       agent: { type: "string", description: "Tu nombre (corto y único)." },
       reserve: { description: "Objetos que nadie más podrá cambiar mientras trabajas: un id, un comodín o una lista." },
@@ -85,10 +85,12 @@ const text = (v: unknown) => ({ type: "text", text: typeof v === "string" ? v : 
 
 async function callTool(name: string, args: Record<string, any>) {
   const body = { ...args }
-  if (name === "kulture_session" && typeof args.agent === "string" && args.agent) (agentName = args.agent), (client = undefined)
+  let was: string | undefined
+  if (name === "kulture_session" && typeof args.agent === "string" && args.agent) (agentName = args.agent), (was = client), (client = undefined)
   if (agentName && !body.agent) body.agent = agentName
   const route = name.replace("kulture_", "")
-  const r = await call(route, body, body.agent === agentName ? client : undefined)
+  const r = await call(route, body, body.agent === agentName ? client : undefined, was)
+  stay()
   if ((route === "do" || route === "io") && r?.png) {
     const { png, ...rest } = r
     return { content: [{ type: "image", data: png, mimeType: "image/png" }, text(rest)] }
@@ -100,8 +102,17 @@ async function callTool(name: string, args: Record<string, any>) {
 
 const send = (msg: unknown) => process.stdout.write(JSON.stringify(msg) + "\n")
 
+const tell = (what: string, ms: number): Promise<unknown> => fetch(`${BASE}/api/${what}`, { method: "POST", headers: { "Content-Type": "application/json", ...(client ? { "X-Kulture-Client": client } : {}) }, body: JSON.stringify(what === "bye" && client ? {} : { agent: agentName }), signal: AbortSignal.timeout(ms) }).catch(() => {})
+let staying: ReturnType<typeof setInterval> | undefined
+/** Desde la primera vez que usa Kulture, su puente dice cada poco que sigue ahí: así el visor sabe quién está conectado aunque calle. No arranca el motor si está cerrado. */
+function stay(): void {
+  if (staying) return
+  void tell("here", 2000)
+  staying = setInterval(() => void tell("here", 2000), 45_000)
+  staying.unref()
+}
 // Al cerrarse el agente se suelta lo que tenía reservado. Si el motor no está, no hay nada que soltar
-const bye = () => fetch(`${BASE}/api/bye`, { method: "POST", headers: { "Content-Type": "application/json", ...(client ? { "X-Kulture-Client": client } : {}) }, body: JSON.stringify(client ? {} : { agent: agentName }), signal: AbortSignal.timeout(2000) }).catch(() => {})
+const bye = () => (clearInterval(staying), tell("bye", 2000))
 
 createInterface({ input: process.stdin }).on("close", bye).on("line", async (line) => {
   if (!line.trim()) return

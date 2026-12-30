@@ -144,12 +144,14 @@ function pulse(a) {
   return `<svg class="pulse" viewBox="0 0 ${BARS * 4 - 1} 16" aria-hidden="true">${bars.map((n, i) => `<rect x="${i * 4}" y="${(16 - Math.max(2, (n / top) * 16)).toFixed(1)}" width="3" height="${Math.max(2, (n / top) * 16).toFixed(1)}" rx="1.5"${n ? "" : ' opacity=".28"'}/>`).join("")}</svg>`
 }
 const drawAgents = batched(() => {
-  // Las que han trabajado en este documento y las que hacen algo ahora, aunque solo miren o fotografíen
-  const list = [...agents.values()].filter((a) => a.ops > 0 || a.current || a.holds.length || a.pulse.some(({ time }) => Date.now() - time < SPAN))
+  // Las que están conectadas, aunque aún no hayan tocado nada
+  const list = [...agents.values()].filter((a) => a.here || a.current || a.holds.length)
+  // Con una escena delante no sale la bienvenida: el modo de conectar una IA va donde irían ellas
+  if (!list.length && session.loaded && session.online) return rewrite($("agents"), `<li><button type="button" class="agent glass is-join" data-join title="${say("Copiar para pegárselo a tu IA")}">${icon("copies")}<span class="agent__who"><b>${say("Conecta tu IA")}</b><span role="status">${say("Copiar la frase")}</span></span></button></li>`)
   rewrite($("agents"), list.sort((a, b) => b.ops - a.ops).slice(0, 5).map((a) =>
     `<li><button type="button" class="agent glass${a.current ? " is-busy" : ""}" style="--c:${a.color}" data-agent="${esc(a.name)}" title="${tell`Ir a donde trabaja ${esc(a.name)}`}">${badge(a.shape, "agent__shape")}` +
-    `<span class="agent__who"><b>${esc(a.name)}</b><span>${esc(a.current ? say(a.current) : a.holds.length ? tell`Reserva ${a.holds.join(", ")}` : say("En espera"))}</span></span>` +
-    `<span class="agent__ops" aria-label="${count(a.ops, "operación", "operaciones")}, ${tell`figura: ${shapeName(a.shape)}`}">${pulse(a)}${a.ops ? num(a.ops) : ""}</span></button></li>`,
+    `<span class="agent__who"><b>${esc(a.name)}</b><span>${esc(a.current ? say(a.current) : a.holds.length ? tell`Reserva ${a.holds.join(", ")}` : say("Conectada"))}</span></span>` +
+    `<span class="agent__ops" aria-label="${count(a.ops, "operación", "operaciones")}, ${tell`figura: ${shapeName(a.shape)}`}">${a.ops || a.pulse.length ? pulse(a) : ""}${a.ops ? num(a.ops) : ""}</span></button></li>`,
   ).join("") + (list.length > 5 ? `<li class="more">${tell`y ${list.length - 5} más`}</li>` : ""))
 })
 $("agents").addEventListener("click", (e) => {
@@ -158,6 +160,7 @@ $("agents").addEventListener("click", (e) => {
   if (mine?.length) workedOn(mine)
 })
 bus.on("agents", drawAgents)
+bus.on("session", drawAgents)
 bus.on("holds", () => drawTree())
 bus.on("agent", drawAgents)
 setInterval(drawAgents, 30e3)
@@ -210,7 +213,7 @@ function note(e) {
 }
 for (const type of ["op", "commit", "error", "look", "history", "file", "render"]) bus.on(type, note)
 bus.on("past", (list) => {
-  feed.innerHTML = '<li class="nothing">Aquí irá saliendo lo que hagan las IAs.</li>'
+  feed.innerHTML = `<li class="nothing">${say("Aquí irá saliendo lo que hagan las IAs.")}</li>`
   running.clear()
   for (const e of list) {
     worked(who(e.agent), e.type === "commit" ? e.ops : 1, e.time)

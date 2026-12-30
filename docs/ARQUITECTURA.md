@@ -1111,6 +1111,9 @@ consola ──cli.ts───────┘            │                     
    archivos ajenos: copia antes del primer cambio, se escriben de una vez, y el que no se entiende no se toca.
 448. **El idioma, solo en lo que lee una persona** (`core/tongue.ts`, `viewer/js/words.js`, `en.js`). El motor habla en español y el visor traduce al enseñarlo, así que nada de lo
    guardado depende del idioma. Manda el de los menús de Windows, no el de las fechas; quien no tenga español lee inglés. `test/idioma.test.ts` falla si un texto se queda sin traducir.
+449. **Estar conectada no es haber trabajado** (`present`, `stillHere` y `missing` en `engine.ts`; `stay` en `mcp/server.ts`). Una IA sale en el visor con su primera llamada, aunque solo
+   lea la ayuda, y mientras su programa siga abierto: el puente avisa cada 45 segundos, y sin noticias en dos minutos y medio se la da por caída. Ese aviso no cuenta como
+   trabajo: ni alarga lo reservado ni retrasa una actualización. Al presentarse deja el nombre de su programa y lleva el suyo, sin salir dos veces.
 
 ## Límites actuales (conocidos)
 

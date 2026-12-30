@@ -42,8 +42,9 @@ export async function ensureServer(): Promise<void> {
   throw new Error(`No se pudo arrancar Kulture en el puerto ${PORT}. Prueba a lanzarlo a mano: ${COMMAND} serve`)
 }
 
-export async function call(name: string, body: Record<string, unknown> = {}, client?: string): Promise<any> {
+/** `client`: qué programa llama, mientras no haya dicho su nombre. `was`: el que era hasta ahora, cuando se presenta. */
+export async function call(name: string, body: Record<string, unknown> = {}, client?: string, was?: string): Promise<any> {
   await ensureServer()
-  const r = await fetch(`${BASE}/api/${name}`, { method: "POST", headers: { "Content-Type": "application/json", ...(client ? { "X-Kulture-Client": client } : {}) }, body: JSON.stringify(body) })
+  const r = await fetch(`${BASE}/api/${name}`, { method: "POST", headers: { "Content-Type": "application/json", ...(client ? { "X-Kulture-Client": client } : {}), ...(was ? { "X-Kulture-Was": was } : {}) }, body: JSON.stringify(body) })
   return r.json()
 }

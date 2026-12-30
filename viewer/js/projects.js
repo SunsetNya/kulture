@@ -3,6 +3,7 @@
 
 import { $, bus, esc, rewrite, when } from "./dom.js"
 import { loadShelf, picture, shelf } from "./gallery.js"
+import { agents, connected } from "./identity.js"
 import { arrivals, objects } from "./model.js"
 import { goLive, openProject, session } from "./session.js"
 import { lang, say, tell } from "./words.js"
@@ -53,10 +54,9 @@ function telling() {
   if (on && !progress) progress = setInterval(telling, 250)
   if (!on && progress) progress = clearInterval(progress) ?? 0
 }
-let waiting = 0
 function status() {
   telling()
-  const { mode, online, loaded, loading, opening, project, name, dirty, busy } = session, title = mode === "project" ? project.name : name
+  const { mode, online, loaded, loading, opening, project, name, dirty, busy } = session, title = say(mode === "project" ? project.name : name)
   $("doc-name").textContent = title || "Kulture"
   document.title = title ? `${title} · Kulture` : "Kulture"
   $("doc").title = say(dirty && mode !== "project" ? "Hay cambios sin guardar. Pulsa para ver los proyectos" : "Ver los proyectos guardados")
@@ -66,30 +66,32 @@ function status() {
   $("live-text").textContent = say(!online ? (loaded ? "Sin conexión" : "Conectando") : mode === "live" ? (loading ? "Cargando" : "En directo") : mode === "replay" ? "Repetición" : opening ? "Abriendo" : "Guardado")
   $("project-live").hidden = mode === "live"
   $("lost").hidden = online || !loaded
-  // Sin nada que ver: la bienvenida o, si una IA acaba de abrir el documento, solo una espera corta
-  const empty = loaded && mode === "live" && !objects.size
-  $("welcome").hidden = !empty || session.awake
-  $("starting").hidden = !empty || !session.awake
-  document.body.classList.toggle("is-empty", empty && !session.awake)
-  clearTimeout(waiting)
-  if (empty && session.awake) waiting = setTimeout(() => {
-    session.awake = false
-    status()
-  }, 120e3)
+  // Sin nada que ver: cómo conectar una IA o, si ya hay una, que se le puede pedir algo
+  const empty = loaded && mode === "live" && !objects.size, [ai] = connected()
+  $("welcome").hidden = !empty || !!ai
+  $("starting").hidden = !empty || !ai
+  if (ai) $("starting").textContent = [...agents.values()].some((a) => a.current) ? say("Esperando la primera pieza…") : tell`${ai.name} se ha conectado. Ya puedes pedirle algo.`
+  document.body.classList.toggle("is-empty", empty && !ai)
   if (!$("welcome").hidden && !shelf.projects.length) loadShelf()
 }
 
-$("example").addEventListener("click", async () => {
-  const done = $("example-done")
+/** La frase para conectar una IA, desde la bienvenida o desde donde irían las tarjetas. `told`: dónde se dice que ya está. */
+async function copyPhrase(told, back) {
   try {
     await navigator.clipboard.writeText($("example").firstElementChild.textContent)
-    done.textContent = say("Copiado")
+    told.textContent = say("Copiado")
   } catch {
-    done.textContent = say("No se pudo copiar")
+    told.textContent = say("No se pudo copiar")
   }
-  setTimeout(() => (done.textContent = say("Copiar")), 2200)
+  setTimeout(() => (told.textContent = back), 2200)
+}
+$("example").addEventListener("click", () => copyPhrase($("example-done"), say("Copiar")))
+$("agents").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-join]")
+  if (b) copyPhrase(b.querySelector("[role=status]"), say("Copiar la frase"))
 })
 bus.on("session", status)
+bus.on("agents", status)
 bus.on("scene", status)
 bus.on("shelf", status)
 draw()

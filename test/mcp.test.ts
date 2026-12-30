@@ -110,3 +110,43 @@ test("MCP: dos programas iguales son dos agentes, lo reservado por uno lo respet
     await a.close()
   }
 })
+
+test("MCP: una IA aparece en cuanto llama, aunque solo lea la ayuda; al presentarse lleva su nombre y no son dos; y al cerrarse, se va", async () => {
+  const b = await bridge(), told: [string, boolean][] = [], off = b.k.on((e: any) => { if (e.type === "agent") told.push([e.agent.name, e.agent.here]) })
+  const here = (): string[] => b.k.viewState().agents.filter((a: any) => a.here).map((a: any) => a.name)
+  try {
+    await b.ask("initialize", { clientInfo: { name: "claude-code" } })
+    assert.deepEqual(here(), [], "abrir el programa no es usar Kulture")
+    await b.tool("kulture_help")
+    assert.deepEqual(here(), ["claude-code"])
+    // Tal como lo hacen: con un motivo que no hacía falta
+    const s = await b.tool("kulture_session", { agent: "Claude Brasa", why: "me presento" })
+    assert.ok(!s.isError, s.content[0].text)
+    assert.deepEqual(here(), ["Claude Brasa"])
+    assert.deepEqual(told, [["claude-code", true], ["claude-code", false], ["Claude Brasa", true]], "al visor se le dice en el momento")
+    await b.hangUp()
+    assert.deepEqual([here(), told.at(-1)], [[], ["Claude Brasa", false]])
+  } finally {
+    off()
+    await b.close()
+  }
+})
+
+test("quien está por el puente sigue conectada aunque calle; quien se cae o deja de llamar, no", () => {
+  const k = new Kulture(mkdtempSync(join(tmpdir(), "kulture-"))), here = (): string[] => k.viewState().agents.filter((a: any) => a.here).map((a: any) => a.name), ago = (min: number): number => Date.now() - min * 60_000
+  k.stillHere("callada")
+  k.agent("suelta")
+  k.agents.get("callada")!.lastSeen = ago(40)
+  k.agents.get("suelta")!.lastSeen = ago(5)
+  k.missing()
+  assert.deepEqual(here(), ["callada", "suelta"])
+  k.agents.get("callada")!.heard = ago(3)
+  k.agents.get("suelta")!.lastSeen = ago(16)
+  const gone: string[] = [], off = k.on((e: any) => { if (e.type === "agent") gone.push(`${e.agent.name} ${e.agent.here}`) })
+  k.missing()
+  k.missing()
+  assert.deepEqual([here(), gone], [[], ["callada false", "suelta false"]], "se dice una vez")
+  k.stillHere("callada")
+  assert.deepEqual([here(), gone.at(-1)], [["callada"], "callada true"], "y si vuelve, también")
+  off()
+})

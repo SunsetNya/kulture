@@ -155,7 +155,9 @@ type Live = (e: KEvent, state: State) => void
 /** Cómo quedó una cámara con foto al compararla. La foto y el estado, por su número, que vale en cualquier hilo; `stamp`: cuándo, para saber cuál es la última. */
 export type Mark = { photo: number; state: number; score: number; before?: number | undefined; stamp: number }
 
-export type Agent = { name: string; color: string; shape: string; ops: number; lastSeen: number; current: string | null; focus: Vec3 | null }
+/** Sin noticias del puente durante este rato, su programa se ha cerrado de golpe. Él avisa cada 45 segundos. */
+const SILENCE = 150_000
+export type Agent = { name: string; color: string; shape: string; ops: number; lastSeen: number; /** Cuándo ha dicho su puente que sigue ahí, aunque no pida nada. */ heard?: number; current: string | null; focus: Vec3 | null }
 
 export const CONVENTIONS = {
   units: "metros",
@@ -231,6 +233,10 @@ export class Kulture {
   /** Lo que cada agente tiene reservado. */
   claims = new Claims((name) => this.isHere(name))
   private isHere = (name: string): boolean => Date.now() - (this.agents.get(name)?.lastSeen ?? 0) < AWAY
+  /** ¿Está conectada? Quien viene por el puente, mientras su programa siga abierto; quien llama por su cuenta, un rato desde la última vez. */
+  private present = (a: Agent | undefined): boolean => !!a?.lastSeen && (a.heard ? Date.now() - Math.max(a.heard, a.lastSeen) < SILENCE : Date.now() - a.lastSeen < AWAY)
+  /** Las que el visor cree que están. */
+  private inView = new Set<string>()
   root: string
   private listeners = new Set<(e: KEvent) => void>()
   private eventId = 0
@@ -395,15 +401,35 @@ export class Kulture {
   agent(name: string): Agent {
     const key = (name || "ia").slice(0, 40)
     let a = this.agents.get(key)
+    const was = this.present(a)
     if (!a) {
       // El motor también abre documentos, en su propio nombre: no gasta un color
       const n = this.agents.size - (this.agents.has("kulture") ? 1 : 0)
       a = { name: key, color: AGENT_COLORS[n % AGENT_COLORS.length], shape: AGENT_SHAPES[n % AGENT_SHAPES.length], ops: 0, lastSeen: Date.now(), current: null, focus: null }
       this.agents.set(key, a)
-      this.emit({ type: "agent", agent: { ...a, holds: [] } })
     }
     a.lastSeen = Date.now()
+    // Acaba de llegar, o vuelve: que se vea ya, aunque aún no haya tocado nada
+    if (!was) this.tellPresence(a)
     return a
+  }
+  private tellPresence(a: Agent): void {
+    if (this.present(a)) this.inView.add(a.name)
+    else this.inView.delete(a.name)
+    this.emit({ type: "agent", agent: this.card(a) })
+  }
+  /** El puente de una IA dice que su programa sigue abierto. No cuenta como que haya pedido algo: lo que tenga reservado caduca igual. */
+  stillHere(name: string, client?: string): void {
+    const own = client ? this.nameFor(name, client) : name.slice(0, 40), a = this.agents.get(own), was = this.present(a)
+    // Un motor recién arrancado no la conoce: se ha cambiado de versión con ella delante
+    const now = a ?? this.agent(own)
+    if (!now.lastSeen) now.lastSeen = Date.now()
+    now.heard = Date.now()
+    if (a && !was) this.tellPresence(now)
+  }
+  /** Las que ya no están sin haberse despedido: se cayó su programa, o hace rato que no llaman. */
+  missing(): void {
+    for (const name of this.inView) { const a = this.agents.get(name); if (a && !this.present(a)) this.tellPresence(a) }
   }
 
   // ------------------------------------------------------------------ las siete acciones
@@ -2773,7 +2799,7 @@ pour: "fluid.pour { into: 'vaso', like: 'water', level: 0.6, start: 1 }: se ve c
     const known = ["agent", "reserve", "release", "why"], extra = Object.keys(req).find((k) => !known.includes(k))
     if (extra) throw new KultureError("bad_params", `Parámetro desconocido "${extra}" en session.`, { path: extra, hint: `Lleva \`agent\` (tu nombre, corto y único) y, si quieres, \`reserve\`, \`release\` y \`why\`.${suggest(extra, known)}`, example: { agent: "escultor", reserve: ["personaje"], why: "le hago las manos" } })
     const a = this.agent(req.agent ?? "ia"), change = req.reserve !== undefined || req.release !== undefined
-    if (req.why !== undefined && (typeof req.why !== "string" || req.reserve === undefined)) throw new KultureError("bad_params", "`why` es un texto corto que acompaña a `reserve`: para qué lo quieres.", { path: "why", example: { reserve: ["personaje"], why: "le hago las manos" } })
+    if (req.why !== undefined && typeof req.why !== "string") throw new KultureError("bad_params", "`why` es un texto corto que acompaña a `reserve`: para qué lo quieres.", { path: "why", example: { reserve: ["personaje"], why: "le hago las manos" } })
     const named = (list: unknown, path: string): string[] => {
       const ids = this.asked(list)!
       if (!ids.length) throw new KultureError("bad_params", `\`${path}\` está vacío.`, { path, example: { [path]: ["personaje"] } })
@@ -2796,7 +2822,7 @@ pour: "fluid.pour { into: 'vaso', like: 'water', level: 0.6, start: 1 }: se ve c
     }
   }
   /** Lo que el visor sabe de un agente. */
-  private card = (a: Agent) => ({ ...a, holds: this.claims.of(this.doc, a.name) })
+  private card = (a: Agent) => ({ ...a, holds: this.claims.of(this.doc, a.name), here: this.present(a) })
 
   /** Dos programas iguales llegan con el mismo nombre, el de su cliente: el segundo se llama «claude-code-2», y cada uno deshace y reserva lo suyo. */
   private clients = new Map<string, string>()
@@ -2804,7 +2830,7 @@ pour: "fluid.pour { into: 'vaso', like: 'water', level: 0.6, start: 1 }: se ve c
     const known = this.clients.get(client)
     if (known) return known
     let own = name.slice(0, 36)
-    for (let n = 2; this.isHere(own); n++) own = `${name.slice(0, 36)}-${n}`
+    for (let n = 2; this.present(this.agents.get(own)); n++) own = `${name.slice(0, 36)}-${n}`
     this.clients.set(client, own)
     return own
   }
@@ -2814,8 +2840,9 @@ pour: "fluid.pour { into: 'vaso', like: 'water', level: 0.6, start: 1 }: se ve c
     this.clients.delete(client)
     if (!a) return
     a.lastSeen = 0
+    a.heard = undefined
     this.claims.drop(this.doc, a.name)
-    this.emit({ type: "agent", agent: this.card(a) })
+    this.tellPresence(a)
   }
 
   // ------------------------------------------------------------------ para el visor

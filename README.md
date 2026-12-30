@@ -85,9 +85,13 @@ Open PowerShell and paste this:
 irm https://github.com/SunsetNya/kulture/releases/latest/download/install.ps1 | iex
 ```
 
-Then start a **new conversation** in your AI and ask:
+Then start a **new conversation** in your AI and paste this (it is also on the start screen of Kulture, ready to copy):
 
-> Make an old wooden radio in Kulture and render it
+```text
+Connect to Kulture with the kulture_session tool: introduce yourself by name and tell me when I can ask you for a model.
+```
+
+Its name shows up in Kulture as soon as it connects. Now ask it for something: "make an old wooden radio and render it".
 
 That is all. You do not need to be an administrator or install anything else first. To watch it work, open the **Kulture** shortcut.
 

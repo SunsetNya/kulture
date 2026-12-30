@@ -122,6 +122,8 @@ export async function startServer(k: Kulture, port = DEFAULT_PORT, app?: App, fi
   const desk = new Desk(k)
   // Los archivos del visor son del programa; `k.root` es la carpeta de los proyectos y puede ser otra
   const home = join(dirname(fileURLToPath(import.meta.url)), "..", "..")
+  const absences = setInterval(() => k.missing(), 20_000)
+  absences.unref()
   const viewerDir = join(home, "viewer") + sep
   const threeDir = join(home, "node_modules", "three") + sep
 
@@ -214,7 +216,7 @@ export async function startServer(k: Kulture, port = DEFAULT_PORT, app?: App, fi
         if (req.method === "POST") {
           const body = await readBody(req)
           if (name === "app" && app) return send(res, 200, await app.order(body))
-          app?.touched()
+          if (name !== "here") app?.touched()
           const agentHeader = req.headers["x-kulture-agent"]
           if (agentHeader && !body.agent) body.agent = String(agentHeader)
           // El puente MCP no sabe si hay otro igual que él: el motor le da un nombre que no esté en uso
@@ -223,7 +225,16 @@ export async function startServer(k: Kulture, port = DEFAULT_PORT, app?: App, fi
             k.leave(typeof client === "string" ? client : "", body.agent)
             return send(res, 200, { ok: true }, req)
           }
+          if (name === "here") {
+            if (typeof body.agent === "string" && body.agent) k.stillHere(body.agent, typeof client === "string" ? client : undefined)
+            return send(res, 200, { ok: true }, req)
+          }
+          // Hasta ahora iba con el nombre de su programa: ya ha dicho el suyo, y no son dos
+          const was = req.headers["x-kulture-was"]
+          if (typeof was === "string") k.leave(was)
           if (typeof client === "string" && typeof body.agent === "string") body.agent = k.nameFor(body.agent, client)
+          // Quien llama está aquí, aunque solo venga a leer la ayuda
+          if (typeof body.agent === "string" && body.agent) k.agent(body.agent)
           if (name === "do") {
             const r = await desk.do(body as any)
             return send(res, 200, r.png ? { ...r, png: r.png.toString("base64") } : r, req)
@@ -284,6 +295,6 @@ export async function startServer(k: Kulture, port = DEFAULT_PORT, app?: App, fi
   return new Promise((ok, fail) => {
     server.once("error", fail)
     // Con port 0 el sistema elige uno libre: se devuelve el real
-    server.listen(port, "127.0.0.1", () => ok({ port: (server.address() as { port: number }).port, desk, close: () => (server.close(), desk.close()) }))
+    server.listen(port, "127.0.0.1", () => ok({ port: (server.address() as { port: number }).port, desk, close: () => (clearInterval(absences), server.close(), desk.close()) }))
   })
 }
