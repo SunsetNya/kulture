@@ -30,12 +30,9 @@ You ask Claude, Codex or Cursor. It models, animates and renders, and you watch 
 
 <table>
   <tr>
-    <td align="center" width="50%"><img src="docs/img/ice-cream.webp" alt="A hand holding an ice cream cone"><br><sub><b>Skin and food</b></sub></td>
-    <td align="center" width="50%"><img src="docs/img/fire.webp" alt="A campfire at dusk"><br><sub><b>Fire and smoke</b></sub></td>
-  </tr>
-  <tr>
-    <td align="center" width="50%"><img src="docs/img/fog.webp" alt="A graveyard in low fog"><br><sub><b>Fog and particles</b></sub></td>
-    <td align="center" width="50%"><img src="docs/img/glass.webp" alt="A glass of water and a crystal ball"><br><sub><b>Glass and liquids</b></sub></td>
+    <td align="center" width="33%"><img src="docs/img/ice-cream.webp" alt="A hand holding an ice cream cone"><br><sub><b>Skin and food</b></sub></td>
+    <td align="center" width="33%"><img src="docs/img/fire.webp" alt="A campfire at dusk"><br><sub><b>Fire and smoke</b></sub></td>
+    <td align="center" width="33%"><img src="docs/img/glass.webp" alt="A glass of water and a crystal ball"><br><sub><b>Glass and liquids</b></sub></td>
   </tr>
 </table>
 
@@ -50,8 +47,6 @@ You ask Claude, Codex or Cursor. It models, animates and renders, and you watch 
 ## 🎯 What it is for
 
 3D programs are made for hands and a mouse, so an AI that uses them ends up fighting menus and guessing. Kulture works the other way round: every operation is data, errors say what went wrong and how to fix it, and the AI can measure the scene, look at it and compare it with a photo before calling it done.
-
-![The Kulture viewer, with the scene, its pieces and what the AI is doing](docs/img/viewer.webp)
 
 ## ✨ Features
 

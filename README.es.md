@@ -27,12 +27,9 @@ Se lo pides a Claude, Codex o Cursor. La IA modela, anima y renderiza, y tú lo 
 
 <table>
   <tr>
-    <td align="center" width="50%"><img src="docs/img/ice-cream.webp" alt="Una mano con un cucurucho de helado"><br><sub><b>Piel y comida</b></sub></td>
-    <td align="center" width="50%"><img src="docs/img/fire.webp" alt="Una hoguera al anochecer"><br><sub><b>Fuego y humo</b></sub></td>
-  </tr>
-  <tr>
-    <td align="center" width="50%"><img src="docs/img/fog.webp" alt="Un cementerio con niebla baja"><br><sub><b>Niebla y partículas</b></sub></td>
-    <td align="center" width="50%"><img src="docs/img/glass.webp" alt="Un vaso de agua y una bola de cristal"><br><sub><b>Vidrio y líquidos</b></sub></td>
+    <td align="center" width="33%"><img src="docs/img/ice-cream.webp" alt="Una mano con un cucurucho de helado"><br><sub><b>Piel y comida</b></sub></td>
+    <td align="center" width="33%"><img src="docs/img/fire.webp" alt="Una hoguera al anochecer"><br><sub><b>Fuego y humo</b></sub></td>
+    <td align="center" width="33%"><img src="docs/img/glass.webp" alt="Un vaso de agua y una bola de cristal"><br><sub><b>Vidrio y líquidos</b></sub></td>
   </tr>
 </table>
 
@@ -47,8 +44,6 @@ Se lo pides a Claude, Codex o Cursor. La IA modela, anima y renderiza, y tú lo 
 ## 🎯 Para qué sirve
 
 Los programas de 3D están pensados para manos y ratón, así que una IA que los usa acaba peleándose con menús y adivinando. Kulture va al revés: cada operación son datos, los errores dicen qué falló y cómo arreglarlo, y la IA puede medir la escena, mirarla y compararla con una foto antes de darla por buena.
-
-![El visor de Kulture, con la escena, sus piezas y lo que hace la IA](docs/img/viewer.webp)
 
 ## ✨ Qué hace
 
