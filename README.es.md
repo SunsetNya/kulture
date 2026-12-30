@@ -7,6 +7,7 @@
 **Modelado 3D hecho para IAs.**<br>
 Se lo pides a Claude, Codex o Cursor. La IA modela, anima y renderiza, y tú lo ves en directo.
 
+[![Estado: experimental](https://img.shields.io/badge/estado-experimental-ff9f43)](#-experimental)
 [![Versión](https://img.shields.io/github/v/release/SunsetNya/kulture?label=versi%C3%B3n&color=a88beb)](https://github.com/SunsetNya/kulture/releases/latest)
 [![Descargas](https://img.shields.io/github/downloads/SunsetNya/kulture/total?label=descargas&color=7ee2a8)](https://github.com/SunsetNya/kulture/releases)
 ![Windows 10 y 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078d4)
@@ -21,20 +22,29 @@ Se lo pides a Claude, Codex o Cursor. La IA modela, anima y renderiza, y tú lo 
 
 ![Un bodegón modelado y renderizado en Kulture por una IA](docs/img/still-life.webp)
 
+> [!WARNING]
+> **Kulture está en fase experimental.** Funciona y se usa a diario, pero es joven: algo puede fallar, cambiar o verse mal de una versión a otra. Guarda a menudo y [cuéntanos](https://github.com/SunsetNya/kulture/issues/new/choose) lo que se rompa.
+
 <table>
   <tr>
+    <td align="center" width="33%"><img src="docs/img/ice-cream.webp" alt="Una mano con un cucurucho de helado"><br><sub><b>Piel y comida</b></sub></td>
     <td align="center" width="33%"><img src="docs/img/dining-room.webp" alt="Un comedor amueblado"><br><sub><b>Interiores</b></sub></td>
     <td align="center" width="33%"><img src="docs/img/bearing.webp" alt="Un soporte de rodamiento con la pintura gastada"><br><sub><b>Piezas mecánicas</b></sub></td>
-    <td align="center" width="33%"><img src="docs/img/face.webp" alt="Una cara inventada"><br><sub><b>Personajes</b></sub></td>
   </tr>
   <tr>
-    <td align="center" width="33%"><img src="docs/img/fire.webp" alt="Un tronco ardiendo"><br><sub><b>Fuego y humo</b></sub></td>
+    <td align="center" width="33%"><img src="docs/img/fire.webp" alt="Una hoguera al anochecer"><br><sub><b>Fuego y humo</b></sub></td>
     <td align="center" width="33%"><img src="docs/img/fog.webp" alt="Un cementerio con niebla baja"><br><sub><b>Niebla y partículas</b></sub></td>
     <td align="center" width="33%"><img src="docs/img/glass.webp" alt="Un vaso de agua y una bola de cristal"><br><sub><b>Vidrio y líquidos</b></sub></td>
   </tr>
 </table>
 
 <div align="center"><sub>Todo esto lo ha hecho una IA en Kulture. Algunos materiales de foto y plantas son de Poly Haven (CC0).</sub></div>
+
+### 🧍 Emma, un personaje en marcha
+
+![Emma, un personaje realista visto de frente, de lado y de espaldas, con la cara, las manos y la chaqueta de cerca](docs/img/emma.webp)
+
+<div align="center"><sub>La ha modelado una IA desde cero, de la piel a las cremalleras. Está hecha con la versión en desarrollo: el pelo y la piel nuevos llegan en una versión posterior.</sub></div>
 
 ## 🎯 Para qué sirve
 
@@ -128,7 +138,7 @@ flowchart LR
 
 El porqué de cada decisión está en [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md).
 
-## 🧪 Desde el código
+## 💻 Desde el código
 
 Necesitas [Node 24](https://nodejs.org) o posterior:
 
@@ -141,7 +151,15 @@ node src/cli.ts open      # abre el visor
 npm test
 ```
 
-## 🚧 Lo que aún no
+## 🧪 Experimental
+
+Kulture está en fase experimental. En la práctica quiere decir que:
+
+- Las operaciones, los archivos y los ajustes aún pueden cambiar entre versiones. La idea es que los proyectos anteriores se sigan abriendo, pero guarda copias de lo que te importe.
+- El resultado depende mucho de la IA que uses y de cómo se lo pidas.
+- Hay actualizaciones a menudo. Si prefieres decidir cuándo, apaga las automáticas.
+
+Lo que aún no hace bien:
 
 - El instalador es solo para Windows. De momento está probado en Windows 11.
 - Las personas realistas y las animaciones complejas son lo más flojo, y es en lo que se está trabajando.

@@ -7,6 +7,7 @@
 **3D modeling built for AI agents.**<br>
 You ask Claude, Codex or Cursor. It models, animates and renders, and you watch it happen live.
 
+[![Status: experimental](https://img.shields.io/badge/status-experimental-ff9f43)](#-experimental)
 [![Release](https://img.shields.io/github/v/release/SunsetNya/kulture?label=release&color=a88beb)](https://github.com/SunsetNya/kulture/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/SunsetNya/kulture/total?label=downloads&color=7ee2a8)](https://github.com/SunsetNya/kulture/releases)
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078d4)
@@ -21,23 +22,32 @@ You ask Claude, Codex or Cursor. It models, animates and renders, and you watch 
 
 ![A still life modeled and rendered in Kulture by an AI](docs/img/still-life.webp)
 
+> [!WARNING]
+> **Kulture is experimental.** It works and it is used every day, but it is young: things can fail, change or look wrong from one version to the next. Save your work often and [tell us](https://github.com/SunsetNya/kulture/issues/new/choose) what breaks.
+
 > [!NOTE]
 > The interface, the help and the docs are in **Spanish** for now. You can talk to your AI in any language.
 
 <table>
   <tr>
+    <td align="center" width="33%"><img src="docs/img/ice-cream.webp" alt="A hand holding an ice cream cone"><br><sub><b>Skin and food</b></sub></td>
     <td align="center" width="33%"><img src="docs/img/dining-room.webp" alt="A furnished dining room"><br><sub><b>Interiors</b></sub></td>
     <td align="center" width="33%"><img src="docs/img/bearing.webp" alt="A bearing housing with worn paint"><br><sub><b>Hard surface</b></sub></td>
-    <td align="center" width="33%"><img src="docs/img/face.webp" alt="An invented face"><br><sub><b>Characters</b></sub></td>
   </tr>
   <tr>
-    <td align="center" width="33%"><img src="docs/img/fire.webp" alt="A burning log"><br><sub><b>Fire and smoke</b></sub></td>
+    <td align="center" width="33%"><img src="docs/img/fire.webp" alt="A campfire at dusk"><br><sub><b>Fire and smoke</b></sub></td>
     <td align="center" width="33%"><img src="docs/img/fog.webp" alt="A graveyard in low fog"><br><sub><b>Fog and particles</b></sub></td>
     <td align="center" width="33%"><img src="docs/img/glass.webp" alt="A glass of water and a crystal ball"><br><sub><b>Glass and liquids</b></sub></td>
   </tr>
 </table>
 
 <div align="center"><sub>Everything here was made in Kulture by an AI. Some photo materials and plants come from Poly Haven (CC0).</sub></div>
+
+### 🧍 Emma, a character in progress
+
+![Emma, a realistic character seen from the front, side and back, with close-ups of her face, hands and jacket](docs/img/emma.webp)
+
+<div align="center"><sub>Modeled from scratch by an AI, from the skin to the zips. She is made with the development version: the new hair and skin arrive in a later release.</sub></div>
 
 ## 🎯 What it is for
 
@@ -131,7 +141,7 @@ flowchart LR
 
 The reasons behind each decision are in [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md) (in Spanish).
 
-## 🧪 Run it from the code
+## 💻 Run it from the code
 
 You need [Node 24](https://nodejs.org) or later:
 
@@ -144,7 +154,15 @@ node src/cli.ts open      # opens the viewer
 npm test
 ```
 
-## 🚧 Known limits
+## 🧪 Experimental
+
+Kulture is in an experimental phase. In practice that means:
+
+- Operations, files and settings can still change between versions. Projects from earlier versions are meant to keep opening, but keep copies of what matters to you.
+- Results depend a lot on the AI you use and on how you ask.
+- Updates are frequent. If you prefer to choose when, turn off automatic updates.
+
+Known limits:
 
 - The installer is for Windows only. So far it has been tested on Windows 11.
 - Realistic people and complex animation are the weakest part, and what is being worked on now.
