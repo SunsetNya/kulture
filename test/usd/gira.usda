@@ -1,0 +1,25 @@
+#usda 1.0
+(
+    defaultPrim = "Gira"
+    endTimeCode = 24
+    metersPerUnit = 0.01
+    startTimeCode = 0
+    upAxis = "Y"
+)
+
+def Xform "Gira"
+{
+    def Mesh "aspa"
+    {
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [0, 3, 2, 1, 4, 5, 6, 7, 0, 1, 5, 4, 1, 2, 6, 5, 2, 3, 7, 6, 3, 0, 4, 7]
+        point3f[] points = [(-50, -5, 0), (50, -5, 0), (50, 5, 0), (-50, 5, 0), (-50, -5, 10), (50, -5, 10), (50, 5, 10), (-50, 5, 10)]
+        uniform token subdivisionScheme = "none"
+        float xformOp:rotateY.timeSamples = {
+            0: 0,
+            24: 180,
+        }
+        uniform token[] xformOpOrder = ["xformOp:rotateY"]
+    }
+}
+

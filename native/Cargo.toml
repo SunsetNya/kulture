@@ -1,0 +1,18 @@
+[package]
+name = "kulture-gpu"
+version = "0.6.0"
+edition = "2021"
+description = "La tarjeta gráfica de Kulture en un proceso aparte: recibe por una tubería las órdenes que manda src/gpu/remote.ts"
+
+[dependencies]
+wgpu = { version = "=30.0.1", default-features = false, features = ["vulkan", "wgsl", "std"] }
+ash = { version = "0.38", default-features = false }
+bytemuck = "1"
+
+[profile.release]
+opt-level = 3
+debug = false
+panic = "abort"
+strip = true
+
+[workspace]

@@ -1,0 +1,9 @@
+KULTURE
+
+1. Extrae este zip entero en una carpeta (clic derecho > Extraer todo).
+2. Haz doble clic en INSTALAR.bat.
+   Si Windows avisa de que no conoce el archivo: «Más información» > «Ejecutar de todas formas».
+3. Abre una conversación nueva en tu IA y pídele algo: «Hazme en Kulture una radio antigua de madera».
+
+No hace falta ser administrador ni instalar nada más. Se actualiza solo, y se quita desde
+Configuración > Aplicaciones. Tus trabajos van a la carpeta Kulture de tu usuario y no se borran.

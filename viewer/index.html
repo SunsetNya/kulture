@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Kulture</title>
+<meta name="description" content="Lo que modelan tus IAs con Kulture, en directo.">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0d0a18">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/figtree.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="styles.css">
+<script type="importmap">
+{ "imports": { "three": "/vendor/three/build/three.module.js", "three/addons/": "/vendor/three/examples/jsm/" } }
+</script>
+<script type="module" src="js/main.js"></script>
+</head>
+<body>
+<canvas id="canvas" role="img" aria-label="Vista 3D del modelo"></canvas>
+<div id="marks" aria-hidden="true"></div>
+
+<div id="hud">
+  <header id="top">
+    <div id="brand" class="glass">
+      <svg class="logo" viewBox="0 0 40 40" aria-hidden="true">
+        <defs>
+          <linearGradient id="k1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#cdbdff"/><stop offset="1" stop-color="#8f6ff0"/></linearGradient>
+          <linearGradient id="k2" x1="1" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e6dcff"/><stop offset="1" stop-color="#a98bf5"/></linearGradient>
+          <linearGradient id="k3" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6a48d6"/><stop offset="1" stop-color="#a284f2"/></linearGradient>
+        </defs>
+        <path fill="url(#k1)" d="M6.5 4h5A2.5 2.5 0 0 1 14 6.5V26L4 36V6.5A2.5 2.5 0 0 1 6.5 4z"/>
+        <path fill="url(#k3)" d="M20.5 19.5 36.3 34.2a1.05 1.05 0 0 1-.7 1.8H26.8a3 3 0 0 1-2.1-.9L13.5 24.5z"/>
+        <path fill="url(#k2)" d="M25.3 5a3 3 0 0 1 2.2-1h8.2a1.05 1.05 0 0 1 .75 1.8L6.8 35.2A2.8 2.8 0 0 1 4 36z"/>
+      </svg>
+      <h1>Kulture</h1>
+      <button type="button" id="doc" popovertarget="projects" aria-expanded="false"><span id="doc-name">Kulture</span><svg data-icon="chevron"></svg></button>
+      <span id="live" data-state="wait" role="status"><i></i><span id="live-text">Conectando</span></span>
+      <button type="button" id="open-settings" popovertarget="settings" aria-expanded="false" title="Ajustes, IAs y versiones" hidden><svg data-icon="gear"></svg><span class="sr">Ajustes</span></button>
+    </div>
+
+    <div id="views" class="glass" role="toolbar" aria-label="Vista">
+      <button type="button" data-view="persp" aria-pressed="true" title="Perspectiva (1)"><svg data-icon="mesh"></svg>Perspectiva</button>
+      <button type="button" data-view="front" aria-pressed="false" title="Vista de frente (2)">Frente</button>
+      <button type="button" data-view="right" aria-pressed="false" title="Vista desde la derecha (3)">Derecha</button>
+      <button type="button" data-view="top" aria-pressed="false" title="Vista desde arriba (4)">Arriba</button>
+      <button type="button" data-view="camera" id="v-camera" aria-pressed="false" title="El encuadre que saldrá en el render (5)" hidden><svg data-icon="camera"></svg>Cámara</button>
+      <span class="split"></span>
+      <button type="button" id="t-wire" aria-pressed="false" title="Dibujar la malla (M)"><svg data-icon="globe"></svg>Malla</button>
+      <button type="button" id="t-bones" aria-pressed="true" title="Dibujar los huesos: izquierda naranja, derecha azul" hidden><svg data-icon="rig"></svg>Huesos</button>
+      <span class="split"></span>
+      <button type="button" id="t-follow" aria-pressed="true" title="La cámara va sola a donde trabaja la IA (S)"><svg data-icon="target"></svg>Seguir a la IA</button>
+    </div>
+
+    <p id="stats" class="glass"></p>
+  </header>
+
+  <div id="left">
+    <nav id="rail" class="glass" aria-label="Paneles">
+      <button type="button" id="show-pieces" aria-pressed="true"><svg data-icon="pieces"></svg>Piezas</button>
+      <button type="button" id="show-activity" aria-pressed="true"><svg data-icon="activity"></svg>Actividad</button>
+      <button type="button" id="show-render" aria-pressed="true"><svg data-icon="render"></svg>Render</button>
+      <button type="button" id="hide-all" title="Ver solo el modelo (H)"><svg data-icon="expand"></svg><span class="sr">Ver solo el modelo</span></button>
+    </nav>
+    <section id="pieces" class="panel glass" aria-labelledby="pieces-title">
+      <header class="panel__head">
+        <svg data-icon="pieces"></svg><h2 id="pieces-title">Piezas</h2>
+        <button type="button" class="fold" data-foldable="pieces" aria-expanded="true" aria-controls="pieces-body"><svg data-icon="chevron"></svg><span class="sr">Plegar las piezas</span></button>
+      </header>
+      <div class="panel__body" id="pieces-body">
+        <label class="search"><svg data-icon="search"></svg><input type="search" id="find" placeholder="Buscar una pieza" aria-label="Buscar una pieza" autocomplete="off" spellcheck="false"></label>
+        <ul id="tree"></ul>
+        <div id="piece-card" aria-live="polite"></div>
+      </div>
+    </section>
+  </div>
+
+  <div id="middle">
+    <div id="welcome" hidden>
+      <h2>Pídele algo a tu IA</h2>
+      <p>En cuanto empiece a modelar con Kulture, lo verás aquí en directo, pieza a pieza.</p>
+      <button type="button" id="example" title="Copiar para pegárselo a tu IA"><span>Modela con Kulture una radio antigua de madera y hazle un render</span><b><svg data-icon="copies"></svg><span id="example-done" role="status">Copiar</span></b></button>
+      <div id="welcome-saved" hidden>
+        <h3>Lo último que se guardó</h3>
+        <ul id="welcome-list" class="projects"></ul>
+      </div>
+    </div>
+    <p id="starting" hidden>Esperando la primera pieza…</p>
+  </div>
+
+  <div id="side">
+    <ul id="agents" aria-label="IAs conectadas"></ul>
+    <section id="render" class="panel glass" aria-label="Imágenes">
+      <div class="panel__head" role="tablist" aria-label="Qué imagen se ve">
+        <button type="button" role="tab" id="tab-render" data-tab="render" aria-selected="true" aria-controls="render-body">Render final</button>
+        <button type="button" role="tab" id="tab-look" data-tab="look" aria-selected="false" aria-controls="render-body" tabindex="-1" hidden>Lo que mira la IA</button>
+      </div>
+      <div class="panel__body" id="render-body" role="tabpanel">
+        <button type="button" id="render-open" title="Ampliar" hidden><img id="render-img" alt="La imagen más reciente"><video id="render-film" muted loop playsinline hidden></video><svg data-icon="expand"></svg></button>
+        <p id="render-none">Cuando una IA lance un render, lo verás formarse aquí.</p>
+        <p id="render-status"></p>
+        <div id="render-bar" hidden><i></i></div>
+        <ul id="render-past" aria-label="Renders anteriores"></ul>
+      </div>
+    </section>
+    <section id="activity" class="panel glass" aria-labelledby="activity-title">
+      <header class="panel__head">
+        <svg data-icon="activity"></svg><h2 id="activity-title">Actividad</h2>
+        <button type="button" class="fold" data-foldable="activity" aria-expanded="true" aria-controls="activity-body"><svg data-icon="chevron"></svg><span class="sr">Plegar la actividad</span></button>
+      </header>
+      <div class="panel__body" id="activity-body"><ol id="feed" tabindex="0" aria-label="Lo que van haciendo las IAs"></ol></div>
+    </section>
+  </div>
+
+  <div id="bottom">
+    <p id="hint">Arrastra para girar, usa la rueda para acercarte y pulsa una pieza para ver sus medidas.</p>
+    <div id="motion" class="glass" hidden>
+      <ul id="clips" aria-label="Animaciones"></ul>
+      <input type="range" id="clip-time" min="0" max="1" step="0.001" value="0" aria-label="Segundo que se ve" disabled>
+      <output id="clip-now" for="clip-time"></output>
+    </div>
+    <section id="timeline" class="glass" aria-label="Línea de tiempo">
+      <button type="button" id="play" aria-label="Ver todo el proceso desde el principio"></button>
+      <div id="track">
+        <p id="step"><b id="step-at"></b><span id="step-label"></span></p>
+        <input type="range" id="scrub" min="0" max="0" step="1" value="0" aria-label="Paso que se ve">
+        <canvas id="ticks" aria-hidden="true"></canvas>
+        <div id="peek" class="glass" aria-hidden="true"></div>
+      </div>
+      <button type="button" id="to-live"><i></i><span>En directo</span></button>
+    </section>
+  </div>
+</div>
+
+<button type="button" id="show-all" class="glass">Mostrar los paneles</button>
+<p id="lost" class="glass" role="alert" hidden>Se ha perdido la conexión con Kulture. Vuelve a abrirlo y esta página seguirá sola.</p>
+<p id="notice" class="glass" role="status"></p>
+<p id="opening" class="glass" role="status" hidden></p>
+
+<div id="projects" class="glass" popover aria-label="Proyectos guardados">
+  <header>
+    <h2>Proyectos guardados</h2>
+    <p>Abrir uno es solo para mirarlo. Las IAs siguen con el suyo.</p>
+    <button type="button" id="project-live" hidden>Volver al directo</button>
+  </header>
+  <ul id="project-list" class="projects"></ul>
+</div>
+
+<div id="settings" class="glass" popover aria-label="Ajustes">
+  <section>
+    <h2>Tus IAs</h2>
+    <p>Las que estén conectadas entienden «hazlo en Kulture». No hace falta tenerlo abierto: lo abren ellas.</p>
+    <ul id="ai-list"></ul>
+    <button type="button" id="ai-other" aria-describedby="ai-other-help"><svg data-icon="copies"></svg><span>Copiar los datos para otra IA</span></button>
+    <p id="ai-other-help" class="soft">Sirve en cualquier programa que acepte servidores MCP.</p>
+  </section>
+  <section>
+    <h2>Versión <span id="app-version"></span></h2>
+    <p id="app-state" role="status"></p>
+    <ul id="app-notes" hidden></ul>
+    <div id="app-bar" hidden><i></i></div>
+    <button type="button" id="app-go" hidden></button>
+    <label id="app-auto" class="switch"><input type="checkbox" role="switch" id="app-auto-on"><i></i><span>Actualizar solo<small>Se baja en segundo plano y se pone cuando nadie esté trabajando.</small></span></label>
+  </section>
+  <section>
+    <h2>Tus archivos</h2>
+    <p id="app-folder"></p>
+  </section>
+</div>
+
+<dialog id="gallery" aria-labelledby="gallery-name">
+  <header>
+    <p id="gallery-name"></p>
+    <button type="button" id="gallery-compare" aria-pressed="false"><svg data-icon="compare"></svg>Comparar</button>
+    <button type="button" id="gallery-close" title="Cerrar (Esc)"><svg data-icon="close"></svg><span class="sr">Cerrar</span></button>
+  </header>
+  <div id="gallery-view">
+    <button type="button" id="gallery-back" title="Anterior (←)"><svg data-icon="back"></svg><span class="sr">Render anterior</span></button>
+    <figure><video id="gallery-film" controls loop muted playsinline hidden></video><img id="gallery-a" alt=""><img id="gallery-b" alt=""><i id="gallery-line"></i><input type="range" id="gallery-cut" min="0" max="100" step="0.1" value="50" aria-label="Dónde se parten las dos imágenes"></figure>
+    <button type="button" id="gallery-next" title="Siguiente (→)"><svg data-icon="next"></svg><span class="sr">Render siguiente</span></button>
+  </div>
+  <ul id="gallery-list" aria-label="Todos los renders"></ul>
+</dialog>
+</body>
+</html>

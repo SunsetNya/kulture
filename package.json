@@ -1,0 +1,36 @@
+{
+  "name": "kulture",
+  "version": "0.7.0",
+  "description": "Modelado 3D hecho para IAs: el motor se maneja con datos y un visor muestra en vivo lo que hacen.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/SunsetNya/kulture.git"
+  },
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=24"
+  },
+  "bin": {
+    "kulture": "src/cli.ts"
+  },
+  "scripts": {
+    "start": "node src/cli.ts serve",
+    "mcp": "node src/mcp/server.ts",
+    "test": "node --test \"test/*.test.ts\"",
+    "demo": "node examples/demo-guerrero.ts",
+    "demo:criatura": "node examples/demo-criatura.ts",
+    "demo:soporte": "node examples/demo-soporte.ts",
+    "demo:acabado": "node examples/demo-acabado.ts",
+    "demo:esqueleto": "node examples/demo-esqueleto.ts",
+    "demo:radio": "node examples/demo-radio.ts"
+  },
+  "dependencies": {
+    "manifold-3d": "^4.0.0",
+    "three": "0.187.0"
+  },
+  "optionalDependencies": {
+    "webgpu": "^0.6.2"
+  }
+}

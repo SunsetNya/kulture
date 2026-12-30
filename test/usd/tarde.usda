@@ -1,0 +1,20 @@
+#usda 1.0
+(
+    defaultPrim = "M"
+    endTimeCode = 60
+    metersPerUnit = 0.01
+    startTimeCode = 0
+    upAxis = "Y"
+)
+
+def Xform "M"
+{
+    def Xform "a" (
+        prepend payload = @./gira.usda@</Gira> (offset = 12; scale = 2)
+    )
+    {
+        double3 xformOp:translate = (0, 50, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+}
+
