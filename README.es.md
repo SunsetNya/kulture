@@ -27,14 +27,12 @@ Se lo pides a Claude, Codex o Cursor. La IA modela, anima y renderiza, y tú lo 
 
 <table>
   <tr>
-    <td align="center" width="33%"><img src="docs/img/ice-cream.webp" alt="Una mano con un cucurucho de helado"><br><sub><b>Piel y comida</b></sub></td>
-    <td align="center" width="33%"><img src="docs/img/dining-room.webp" alt="Un comedor amueblado"><br><sub><b>Interiores</b></sub></td>
-    <td align="center" width="33%"><img src="docs/img/bearing.webp" alt="Un soporte de rodamiento con la pintura gastada"><br><sub><b>Piezas mecánicas</b></sub></td>
+    <td align="center" width="50%"><img src="docs/img/ice-cream.webp" alt="Una mano con un cucurucho de helado"><br><sub><b>Piel y comida</b></sub></td>
+    <td align="center" width="50%"><img src="docs/img/fire.webp" alt="Una hoguera al anochecer"><br><sub><b>Fuego y humo</b></sub></td>
   </tr>
   <tr>
-    <td align="center" width="33%"><img src="docs/img/fire.webp" alt="Una hoguera al anochecer"><br><sub><b>Fuego y humo</b></sub></td>
-    <td align="center" width="33%"><img src="docs/img/fog.webp" alt="Un cementerio con niebla baja"><br><sub><b>Niebla y partículas</b></sub></td>
-    <td align="center" width="33%"><img src="docs/img/glass.webp" alt="Un vaso de agua y una bola de cristal"><br><sub><b>Vidrio y líquidos</b></sub></td>
+    <td align="center" width="50%"><img src="docs/img/fog.webp" alt="Un cementerio con niebla baja"><br><sub><b>Niebla y partículas</b></sub></td>
+    <td align="center" width="50%"><img src="docs/img/glass.webp" alt="Un vaso de agua y una bola de cristal"><br><sub><b>Vidrio y líquidos</b></sub></td>
   </tr>
 </table>
 
