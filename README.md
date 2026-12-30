@@ -26,7 +26,7 @@ You ask Claude, Codex or Cursor. It models, animates and renders, and you watch 
 > **Kulture is experimental.** It works and it is used every day, but it is young: things can fail, change or look wrong from one version to the next. Save your work often and [tell us](https://github.com/SunsetNya/kulture/issues/new/choose) what breaks.
 
 > [!NOTE]
-> The interface, the help and the docs are in **Spanish** for now. You can talk to your AI in any language.
+> Kulture speaks **English and Spanish**, and follows the language of your computer. The help that the AIs read and the technical docs are still in Spanish, which AIs handle fine: talk to yours in any language.
 
 <table>
   <tr>
@@ -68,6 +68,7 @@ You ask Claude, Codex or Cursor. It models, animates and renders, and you watch 
 | 🎬 **Video with sound** | Ask for a clip or a turntable and get an MP4, with foley and voices synced to the lips |
 | 🎮 **Ready for your engine** | Exports GLB, FBX, USDZ, OBJ, STL, 3MF and PLY for Blender, Unity, Unreal and Roblox |
 | 👥 **Several AIs at once** | Each one has its colour, reserves what it is working on and can undo only its own steps |
+| 🌐 **In your language** | English or Spanish, whichever your computer uses. You can choose it too |
 | 🔄 **Updates itself** | In the background, when nobody is working. You can turn it off |
 
 ## 📲 Install
@@ -81,7 +82,7 @@ You ask Claude, Codex or Cursor. It models, animates and renders, and you watch 
 Open PowerShell and paste this:
 
 ```powershell
-irm https://github.com/SunsetNya/kulture/releases/latest/download/instalar.ps1 | iex
+irm https://github.com/SunsetNya/kulture/releases/latest/download/install.ps1 | iex
 ```
 
 Then start a **new conversation** in your AI and ask:
@@ -95,7 +96,7 @@ That is all. You do not need to be an administrator or install anything else fir
 
 1. Download [Kulture-Windows.zip](https://github.com/SunsetNya/kulture/releases/latest/download/Kulture-Windows.zip).
 2. Right-click it and choose **Extract all**.
-3. Open `INSTALAR.bat`. If Windows says it does not know the file, choose **More info** and **Run anyway**.
+3. Open `INSTALL.bat`. If Windows says it does not know the file, choose **More info** and **Run anyway**.
 
 </details>
 
@@ -103,8 +104,8 @@ That is all. You do not need to be an administrator or install anything else fir
 <summary><b>Your AI does not see it?</b></summary>
 
 - Start a new conversation, or restart the app: they only look for tools when they start.
-- Installed another AI later? Open Kulture, then **Ajustes** (the sliders icon) → **Conectar**. Or run `kulture connect`.
-- Another app that takes MCP servers? **Ajustes** → **Copiar los datos para otra IA**.
+- Installed another AI later? Open Kulture, then the settings (the sliders icon) → **Connect**. Or run `kulture connect`.
+- Another app that takes MCP servers? Settings → **Copy the details for another AI**.
 - An AI that only has a terminal? Tell it: "use the `kulture` command, start with `kulture help`".
 
 </details>
@@ -117,7 +118,7 @@ That is all. You do not need to be an administrator or install anything else fir
 - **No accounts, no ads, no analytics.** Your work stays in the `Kulture` folder of your user, and neither updating nor uninstalling touches it.
 - Kulture only goes online for two things: asking GitHub if there is a new version, and downloading free materials from [Poly Haven](https://polyhaven.com) when an AI asks for one. What you ask your AI goes to your AI, as always.
 - **Every version is signed**, and Kulture will not install one that is not. If a new version does not start, it goes back to the previous one on its own.
-- To update by hand, turn off **Actualizar solo** in the settings, or run `kulture update --auto off`.
+- To update by hand, turn off **Update automatically** in the settings, or run `kulture update --auto off`.
 
 ## 🛠️ How it works
 

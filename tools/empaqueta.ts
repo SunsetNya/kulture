@@ -3,7 +3,8 @@
 //   Kulture-Windows.zip      lo que se baja una persona: el instalador, con todo dentro
 //   kulture-<versión>.zip    lo que se baja un Kulture ya instalado para ponerse al día
 //   version.json             qué versión es, con la huella del paquete, firmado
-//   instalar.ps1             el instalador de una línea para la consola
+//   install.ps1              el instalador de una línea para la consola (y el mismo como instalar.ps1)
+// Las novedades en inglés, si las hay, en el mismo sitio que las otras: notas.en.txt
 //
 // Si algo de lo que va a salir casa con una expresión de --private (una por línea), no se hace: ahí van los nombres y rutas que no se publican.
 
@@ -54,8 +55,8 @@ mkdirSync(join(setup, "archivos"), { recursive: true })
 const win = join(APP, "tools", "windows"), crlf = (t: string): string => t.replace(/\r?\n/g, "\r\n")
 // PowerShell 5 lee los acentos solo si el archivo lleva su marca; el .bat, al revés, no la entiende
 for (const f of ["instalar.ps1", "desinstalar.ps1"]) writeFileSync(join(setup, "archivos", f), `\uFEFF${crlf(readFileSync(join(win, f), "utf8"))}`)
-writeFileSync(join(setup, "INSTALAR.bat"), crlf(readFileSync(join(win, "INSTALAR.bat"), "utf8")))
-writeFileSync(join(setup, "LEEME.txt"), `\uFEFF${crlf(readFileSync(join(win, "LEEME.txt"), "utf8"))}`)
+writeFileSync(join(setup, "INSTALL.bat"), crlf(readFileSync(join(win, "INSTALL.bat"), "utf8")))
+writeFileSync(join(setup, "README - LEEME.txt"), `\uFEFF${crlf(readFileSync(join(win, "LEEME.txt"), "utf8"))}`)
 cpSync(node, join(setup, "archivos", "node.exe"))
 cpSync(join(win, "NODE-LICENSE.txt"), join(setup, "archivos", "NODE-LICENSE.txt"))
 cpSync(join(APP, "src", "update", "kulture.mjs"), join(setup, "archivos", "kulture.mjs"))
@@ -66,7 +67,8 @@ zip(join(out, "Kulture-Windows.zip"), setup)
 
 // ------------------------------------------------------------------ lo que se anuncia
 const data = readFileSync(join(out, pack)), key = createPrivateKey(readFileSync(keyFile)), notes = readFileSync(notesFile, "utf8").replace(/^\uFEFF/, "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
-const release = JSON.stringify({ version: VERSION, file: pack, size: data.length, sha256: createHash("sha256").update(data).digest("hex"), notes, node: "24.0.0", date: new Date().toISOString().slice(0, 10) })
+const english = notesFile.replace(/\.txt$/, ".en.txt"), notesEn = existsSync(english) ? readFileSync(english, "utf8").split(/\r?\n/).map((l) => l.trim()).filter(Boolean) : undefined
+const release = JSON.stringify({ version: VERSION, file: pack, size: data.length, sha256: createHash("sha256").update(data).digest("hex"), notes, notesEn, node: "24.0.0", date: new Date().toISOString().slice(0, 10) })
 const sealed = JSON.stringify({ release, signature: sign(null, Buffer.from(release), key).toString("base64") })
 // Con la llave que llevan dentro los Kulture ya instalados, o no les valdría
 openRelease(sealed, createPublicKey(key).export({ type: "spki", format: "der" }).toString("base64"))
@@ -74,6 +76,7 @@ openRelease(sealed)
 writeFileSync(join(out, "version.json"), sealed)
 const web = readFileSync(join(win, "web.ps1"), "utf8")
 if (/[^\x00-\x7f]/.test(web)) throw new Error("web.ps1 solo puede llevar letras sin acento: se lee desde la red")
-writeFileSync(join(out, "instalar.ps1"), crlf(web))
+// Con los dos nombres: el primero es el que salió en la 0.7.0
+for (const f of ["instalar.ps1", "install.ps1"]) writeFileSync(join(out, f), crlf(web))
 rmSync(work, { recursive: true, force: true })
 for (const f of readdirSync(out)) if (existsSync(join(out, f)) && statSync(join(out, f)).isFile()) console.log(`${(statSync(join(out, f)).size / 1e6).toFixed(1).padStart(7)} MB  ${f}`)

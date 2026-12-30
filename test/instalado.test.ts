@@ -7,10 +7,13 @@ import { createHash, generateKeyPairSync, sign } from "node:crypto"
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 import test from "node:test"
+import { pathToFileURL } from "node:url"
 import { VERSION } from "../src/core/version.ts"
+import { Kulture } from "../src/engine.ts"
 import { APP } from "../src/home.ts"
+import { startServer } from "../src/server/http.ts"
 import { type Release, newer, openRelease } from "../src/update/feed.ts"
 import { bring, settled, which } from "../src/update/install.ts"
 
@@ -155,6 +158,25 @@ test("se presenta a las IAs del equipo sin tocar lo demás de sus archivos", (t)
   assert.ok(Object.values(off).every((a) => a.state === "off"))
   assert.deepEqual(JSON.parse(readFileSync(at(".cursor", "mcp.json"), "utf8")), JSON.parse(cursor))
   assert.ok(!readFileSync(at(".codex", "config.toml"), "utf8").includes("kulture"))
+})
+
+test("al volver tras cambiar de versión, lo que había sin guardar ya está cuando se contesta a la primera pregunta", async (t) => {
+  // El de antes es otro programa, y ya se ha cerrado
+  const root = scratch(t), url = (f: string): string => JSON.stringify(pathToFileURL(join(APP, "src", f)).href)
+  const said = spawnSync(process.execPath, ["--input-type=module", "-e", `
+    const { Kulture } = await import(${url("engine.ts")}), { startServer } = await import(${url("server/http.ts")}), s = await startServer(new Kulture(${JSON.stringify(root)}), 0)
+    await s.desk.do({ agent: "ia", ops: [{ op: "mesh.box", name: "mesa", size: [1, 1, 1] }] })
+    await s.desk.diary.flush()
+    console.log(s.desk.diary.dir)
+    process.exit(0)`], { encoding: "utf8" })
+  const id = basename(said.stdout.trim())
+  assert.ok(id, said.stderr)
+  const two = new Kulture(root), order: string[] = []
+  const after = await startServer(two, 0, undefined, async (desk) => { await desk.io({ action: "recover", id, agent: "kulture" }); order.push("recuperado") })
+  t.after(() => after.close())
+  order.push("contesta")
+  assert.deepEqual(order, ["recuperado", "contesta"])
+  assert.equal((await (await fetch(`http://127.0.0.1:${after.port}/api/health`)).json()).objects, 1)
 })
 
 test("la versión es la misma en todas partes", () => {

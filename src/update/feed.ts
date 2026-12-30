@@ -16,6 +16,8 @@ export type Release = {
   readonly sha256: string
   /** Lo nuevo, en frases para una persona. */
   readonly notes: readonly string[]
+  /** Lo mismo, en inglés. */
+  readonly notesEn?: readonly string[]
   /** La versión de Node más vieja con la que funciona. */
   readonly node: string
   readonly date: string

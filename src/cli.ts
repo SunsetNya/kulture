@@ -12,6 +12,7 @@
 //   kulture io '<json>'
 //   kulture connect [programa …]       presenta Kulture a las IAs de este equipo (Claude, Codex, Cursor…); --list, cuáles hay; --remove, lo quita
 //   kulture update                     se pone la última versión; --check, solo mira; --auto on|off, si lo hace sola
+//   kulture language auto|es|en         en qué idioma se enseña el visor (auto, el del ordenador)
 //   kulture version
 
 import "./core/maglev.ts"
@@ -89,9 +90,9 @@ if (command === "serve") {
     }
   }
   try {
-    const running = await startServer(k, port, app), { desk } = running, unsaved = flag("recover")
-    // Se ha cambiado de versión con algo sin guardar: se sigue donde estaba
-    if (unsaved) await desk.io({ action: "recover", id: unsaved, agent: "kulture" }).catch((e: Error) => console.log(`No se pudo volver a lo que había sin guardar: ${e.message}`))
+    const unsaved = flag("recover")
+    // Se ha cambiado de versión con algo sin guardar: se sigue donde estaba, y antes de contestar, o la primera pregunta encontraría la escena vacía
+    const running = await startServer(k, port, app, async (desk) => { if (unsaved) await desk.io({ action: "recover", id: unsaved, agent: "kulture" }).catch((e: Error) => console.log(`No se pudo volver a lo que había sin guardar: ${e.message}`)) }), { desk } = running
     app.begin(running)
     console.log(`Kulture en marcha. Visor: http://localhost:${port}/`)
     const { waiting } = desk.diary
@@ -159,12 +160,16 @@ if (command === "serve") {
   }
   print(r)
   if (r.ok === false || r.trouble) process.exitCode = 1
+} else if (command === "language") {
+  const r = await call("app", { action: "language", language: rest[0] ?? "auto" })
+  print(r.ok ? { ok: true, language: r.language, viewer: r.tongue } : r)
+  if (r.ok === false) process.exitCode = 1
 } else if (command === "version" || command === "--version") {
   print({ ok: true, version: VERSION })
 } else if (command === "help") {
   const topics = rest.filter((a) => !a.startsWith("--"))
   print(await call("help", topics.length ? { topic: topics.length > 1 ? topics : topics[0] } : {}))
 } else {
-  print({ ok: false, error: { code: "unknown_command", message: `Comando desconocido: "${command}".`, hint: "Comandos: serve, open, help, run, do, ask, look, render, history, io, session, connect, update, version." } })
+  print({ ok: false, error: { code: "unknown_command", message: `Comando desconocido: "${command}".`, hint: "Comandos: serve, open, help, run, do, ask, look, render, history, io, session, connect, update, language, version." } })
   process.exitCode = 1
 }

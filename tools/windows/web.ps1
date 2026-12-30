@@ -1,10 +1,10 @@
-# Kulture, one-line installer:  irm https://github.com/SunsetNya/kulture/releases/latest/download/instalar.ps1 | iex
+# Kulture, one-line installer:  irm https://github.com/SunsetNya/kulture/releases/latest/download/install.ps1 | iex
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = 'Tls12'
 $dir = Join-Path $env:TEMP ('kulture-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory $dir | Out-Null
 try {
-  Write-Host '  Bajando Kulture...' -ForegroundColor Cyan
+  Write-Host $(if ((Get-UICulture).TwoLetterISOLanguageName -eq 'es') { '  Bajando Kulture...' } else { '  Downloading Kulture...' }) -ForegroundColor Cyan
   $ProgressPreference = 'SilentlyContinue'
   $zip = Join-Path $dir 'kulture.zip'
   Invoke-WebRequest -UseBasicParsing 'https://github.com/SunsetNya/kulture/releases/latest/download/Kulture-Windows.zip' -OutFile $zip

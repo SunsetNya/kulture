@@ -1,6 +1,6 @@
 {
   "name": "kulture",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "Modelado 3D hecho para IAs: el motor se maneja con datos y un visor muestra en vivo lo que hacen.",
   "license": "MIT",
   "repository": {

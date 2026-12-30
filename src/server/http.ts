@@ -114,8 +114,10 @@ export function rejectReason(req: Pick<IncomingMessage, "method" | "headers">, p
 const SHAPES = { geometry: "Esa versión de la geometría", edges: "Esa versión de la geometría", uv: "Esa versión de la geometría", skin: "Esa versión de la malla vinculada", air: "Esa versión del volumen", flow: "Esa versión del líquido", clip: "Esa animación" } as const
 const FOREVER = "public, max-age=31536000, immutable"
 
-/** `app`: Kulture como programa (versiones, IAs conectadas); sin él, el servidor es solo el motor. */
-export function startServer(k: Kulture, port = DEFAULT_PORT, app?: App): Promise<{ port: number; desk: Desk; close: () => Promise<void> }> {
+/**
+ * `app`: Kulture como programa (versiones, IAs conectadas); sin él, el servidor es solo el motor. `first`: lo que tiene que estar hecho antes de contestar a nadie.
+ */
+export async function startServer(k: Kulture, port = DEFAULT_PORT, app?: App, first?: (desk: Desk) => Promise<unknown>): Promise<{ port: number; desk: Desk; close: () => Promise<void> }> {
   stepAside()
   const desk = new Desk(k)
   // Los archivos del visor son del programa; `k.root` es la carpeta de los proyectos y puede ser otra
@@ -255,7 +257,9 @@ export function startServer(k: Kulture, port = DEFAULT_PORT, app?: App): Promise
       if (path.startsWith("/vendor/three/")) file = normalize(join(threeDir, path.slice(14)))
       else file = normalize(join(viewerDir, path === "/" ? "index.html" : path))
       if (!file.startsWith(viewerDir) && !file.startsWith(threeDir)) throw Object.assign(new Error("fuera"), { code: "ENOENT" })
-      const data = await readFile(file)
+      let data = await readFile(file)
+      // La página nace ya en el idioma de quien la abre; sus textos los pone words.js
+      if (app?.tongue === "en" && file.endsWith(`${sep}index.html`)) data = Buffer.from(data.toString("utf8").replace('<html lang="es">', '<html lang="en">'))
       const type = TYPES[extname(file).toLowerCase()] ?? "application/octet-stream"
       const vendor = file.startsWith(threeDir)
       const headers: Record<string, string | number> = { "Content-Type": type, "Cache-Control": vendor ? "public, max-age=86400" : "no-cache" }
@@ -276,6 +280,7 @@ export function startServer(k: Kulture, port = DEFAULT_PORT, app?: App): Promise
     }
   })
 
+  await first?.(desk)
   return new Promise((ok, fail) => {
     server.once("error", fail)
     // Con port 0 el sistema elige uno libre: se devuelve el real

@@ -13,6 +13,7 @@
 <script type="importmap">
 { "imports": { "three": "/vendor/three/build/three.module.js", "three/addons/": "/vendor/three/examples/jsm/" } }
 </script>
+<script type="module" src="js/words.js"></script>
 <script type="module" src="js/main.js"></script>
 </head>
 <body>
@@ -160,6 +161,11 @@
     <div id="app-bar" hidden><i></i></div>
     <button type="button" id="app-go" hidden></button>
     <label id="app-auto" class="switch"><input type="checkbox" role="switch" id="app-auto-on"><i></i><span>Actualizar solo<small>Se baja en segundo plano y se pone cuando nadie esté trabajando.</small></span></label>
+  </section>
+  <section>
+    <label id="app-language">Idioma
+      <select id="app-tongue"><option value="auto">El del ordenador</option><option value="es" lang="es">Español</option><option value="en" lang="en">English</option></select>
+    </label>
   </section>
   <section>
     <h2>Tus archivos</h2>

@@ -6,6 +6,7 @@ import { filmState, playFilm, seekFilm, stopFilm } from "./film.js"
 import { binary, drawBones, objects, recount } from "./model.js"
 import { discard, skinned } from "./skinned.js"
 import { onFrame, stir, world } from "./stage.js"
+import { say } from "./words.js"
 
 let anim = null
 
@@ -16,8 +17,8 @@ export function renderClips() {
   $("motion").classList.toggle("is-film", film.on)
   if ($("motion").hidden) return
   const chip = (attributes, running, name, time, title) => `<li><button type="button" class="clip" aria-pressed="${running}" ${attributes} title="${title}">${icon(running ? "pause" : "play")}<span>${name}</span><span class="clip__time">${time}</span></button></li>`
-  $("clips").innerHTML = (film.length ? chip(`data-film="1"${film.loading ? ' aria-busy="true"' : ""}`, film.playing, film.loading ? "Preparando…" : "La escena", `${dec(film.length)} s`, "Ver moverse la escena entera (P)") : "") +
-    rigs.map(({ id, c }) => chip(`data-rig="${esc(id)}" data-clip="${esc(c.name)}"`, anim?.rigId === id && anim.clip === c.name && !anim.paused, esc(many ? `${id}: ${c.name}` : c.name), `${dec(c.duration)} s`, `Ver solo esta animación, en el sitio${c.loop ? ", en bucle" : ""}`)).join("")
+  $("clips").innerHTML = (film.length ? chip(`data-film="1"${film.loading ? ' aria-busy="true"' : ""}`, film.playing, say(film.loading ? "Preparando…" : "La escena"), `${dec(film.length)} s`, say("Ver moverse la escena entera (P)")) : "") +
+    rigs.map(({ id, c }) => chip(`data-rig="${esc(id)}" data-clip="${esc(c.name)}"`, anim?.rigId === id && anim.clip === c.name && !anim.paused, esc(many ? `${id}: ${c.name}` : c.name), `${dec(c.duration)} s`, say(c.loop ? "Ver solo esta animación, en el sitio, en bucle" : "Ver solo esta animación, en el sitio"))).join("")
   $("clip-time").disabled = !anim && !film.on
   if (film.on) $("clip-time").max = String(film.length)
   else if (!anim) {

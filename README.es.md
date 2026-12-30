@@ -65,6 +65,7 @@ Los programas de 3D están pensados para manos y ratón, así que una IA que los
 | 🎬 **Vídeo con sonido** | Pide un clip o una vuelta alrededor y sale un MP4, con efectos y voces casadas con los labios |
 | 🎮 **Listo para tu motor** | Exporta GLB, FBX, USDZ, OBJ, STL, 3MF y PLY para Blender, Unity, Unreal y Roblox |
 | 👥 **Varias IAs a la vez** | Cada una con su color, reservando lo que lleva entre manos y deshaciendo solo sus pasos |
+| 🌐 **En tu idioma** | Español o inglés, el que tenga tu ordenador. También se puede elegir |
 | 🔄 **Se actualiza solo** | En segundo plano, cuando nadie está trabajando. Se puede apagar |
 
 ## 📲 Instalar
@@ -78,7 +79,7 @@ Los programas de 3D están pensados para manos y ratón, así que una IA que los
 Abre PowerShell y pega esto:
 
 ```powershell
-irm https://github.com/SunsetNya/kulture/releases/latest/download/instalar.ps1 | iex
+irm https://github.com/SunsetNya/kulture/releases/latest/download/install.ps1 | iex
 ```
 
 Después abre una **conversación nueva** en tu IA y pídele:
@@ -92,7 +93,7 @@ Ya está. No hace falta ser administrador ni instalar nada antes. Para verla tra
 
 1. Baja [Kulture-Windows.zip](https://github.com/SunsetNya/kulture/releases/latest/download/Kulture-Windows.zip).
 2. Clic derecho y **Extraer todo**.
-3. Abre `INSTALAR.bat`. Si Windows avisa de que no conoce el archivo: **Más información** y **Ejecutar de todas formas**.
+3. Abre `INSTALL.bat`. Si Windows avisa de que no conoce el archivo: **Más información** y **Ejecutar de todas formas**.
 
 </details>
 

@@ -9,6 +9,7 @@ import { applyRecord, applyScene, arrivals, boxOf, dressUp, materials, measure, 
 import { filmScene } from "./film.js"
 import { renderClips, stopIfTouched, stopMotion } from "./motion.js"
 import { lookThrough, newSubject, sceneBox, stir, workedOn, world } from "./stage.js"
+import { say, tell } from "./words.js"
 
 export const session = {
   /** live: el directo · replay: un paso anterior · project: un proyecto guardado */
@@ -369,7 +370,7 @@ export async function goLive() {
     await loadLive()
   } catch (error) {
     // Sin conexión ya se dice arriba, y al volver se carga sola
-    if (session.online) bus.emit("trouble", `No se pudo cargar el documento. ${error.message}`)
+    if (session.online) bus.emit("trouble", tell`No se pudo cargar el documento. ${say(error.message)}`)
   } finally {
     uncover()
   }
@@ -394,7 +395,7 @@ export async function openProject(file, name) {
     bus.emit("session")
   } catch (error) {
     if (mine !== turn) return
-    bus.emit("trouble", `No se pudo abrir «${name}». ${error.message}`)
+    bus.emit("trouble", tell`No se pudo abrir «${name}». ${say(error.message)}`)
     await goLive()
   }
 }

@@ -1100,6 +1100,17 @@ consola ──cli.ts───────┘            │                     
 441. **Rozar el suelo no es pisar** (`steps` en `rig/plant.ts`). Un pie de verdad retrocede un poco justo antes de pisar, pegado al suelo; en una animación en el sitio, lo que pisa va hacia atrás a la velocidad del suelo, y lo que va mucho más despacio todavía no pisa.
 442. **Nadie se queda como una foto** (`rig/life.ts`, dentro de `anim.inertia`). Cuanto más quieto lleva un rato, más se nota: respira (entra más deprisa de lo que sale), pasa el peso de una pierna a otra cada pocos segundos, con las piernas vueltas a colocar para que los pies no se muevan, y mueve la cabeza porque ha mirado otra cosa. Sale de la hora y del nombre: siempre lo mismo para el mismo personaje y distinto entre dos. Si lo que hace ya se mece por su cuenta, casi no añade: dos vaivenes a la vez son un borracho. Una animación que se suma puede ahora correr un hueso, no solo girarlo (`mixPoses`).
 443. **Sentarse, levantarse y agacharse no son simétricos** (`lively` en `rig/acts.ts`). La cabeza va una décima por delante, el tronco se tuerce y carga de un lado a medio camino, y una mano llega después que la otra. Al empezar y al acabar, la postura es la de antes.
+444. **El programa y los trabajos, en carpetas aparte** (`home.ts`). Con el instalador, el programa está en `versions/<versión>` y lo de la persona, en `Kulture`, dentro de su
+   carpeta de usuario: una versión nueva sustituye la otra entera sin acercarse a nada suyo. En una copia del repositorio siguen juntos.
+445. **Una versión nueva entra entera o no entra** (`update/install.ts`, `update/kulture.mjs`). Se baja al lado, se comprueba con la huella que va **firmada** (`update/feed.ts`:
+   Ed25519; entrar en la cuenta donde se publica no basta para colar un programa) y el lanzador vigila su primer arranque: si cae o no contesta, abre la de antes en ese momento
+   y no la vuelve a intentar. Se cambia sola cuando nadie ha pedido nada en veinte minutos y no hay nada sin guardar.
+446. **Al cambiar de versión se sigue donde se estaba.** El diario ya tiene cada paso en el disco; la nueva lo recupera **antes** de contestar a nadie (`startServer { first }`), o la
+   primera pregunta de una IA encontraría la escena vacía.
+447. **Las IAs encuentran Kulture por su nombre** (`connect/clients.ts`): se apunta en el archivo de cada programa como servidor MCP, y el puente lo arranca si está cerrado. Son
+   archivos ajenos: copia antes del primer cambio, se escriben de una vez, y el que no se entiende no se toca.
+448. **El idioma, solo en lo que lee una persona** (`core/tongue.ts`, `viewer/js/words.js`, `en.js`). El motor habla en español y el visor traduce al enseñarlo, así que nada de lo
+   guardado depende del idioma. Manda el de los menús de Windows, no el de las fechas; quien no tenga español lee inglés. `test/idioma.test.ts` falla si un texto se queda sin traducir.
 
 ## Límites actuales (conocidos)
 

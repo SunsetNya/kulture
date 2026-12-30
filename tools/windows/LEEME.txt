@@ -1,7 +1,19 @@
 KULTURE
 
+1. Extract this whole zip into a folder (right-click > Extract all).
+2. Double-click INSTALL.bat.
+   If Windows says it does not know the file: "More info" > "Run anyway".
+3. Start a new conversation in your AI and ask: "Make an old wooden radio in Kulture".
+
+You do not need to be an administrator or install anything else. It updates itself, and you can
+remove it from Settings > Apps. Your work goes to the Kulture folder of your user and is never deleted.
+
+----------------------------------------------------------------------------------------------
+
+EN ESPAÑOL
+
 1. Extrae este zip entero en una carpeta (clic derecho > Extraer todo).
-2. Haz doble clic en INSTALAR.bat.
+2. Haz doble clic en INSTALL.bat.
    Si Windows avisa de que no conoce el archivo: «Más información» > «Ejecutar de todas formas».
 3. Abre una conversación nueva en tu IA y pídele algo: «Hazme en Kulture una radio antigua de madera».
 

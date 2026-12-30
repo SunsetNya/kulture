@@ -5,6 +5,7 @@ import { $, batched, bus, clock, count, esc, icon } from "./dom.js"
 import { badge, isAgent, who } from "./identity.js"
 import { goLive, play, session, showStep } from "./session.js"
 import { snapshot } from "./stage.js"
+import { say, tell } from "./words.js"
 
 const track = $("track"), ticks = $("ticks"), scrub = $("scrub"), peek = $("peek")
 const shots = new Map() // seq → foto pequeña de ese paso
@@ -47,17 +48,17 @@ const text = batched(() => {
   scrub.max = String(Math.max(0, history.length - 1))
   scrub.value = String(index)
   scrub.disabled = project
-  scrub.setAttribute("aria-valuetext", s ? `Paso ${index + 1} de ${history.length}: ${s.label}` : "")
-  $("step-at").textContent = project ? "Proyecto guardado" : `Paso ${index + 1} de ${Math.max(1, history.length)}`
-  $("step-label").textContent = project ? session.project.name : (s?.label ?? "Documento nuevo")
+  scrub.setAttribute("aria-valuetext", s ? tell`Paso ${index + 1} de ${history.length}: ${say(s.label)}` : "")
+  $("step-at").textContent = project ? say("Proyecto guardado") : tell`Paso ${index + 1} de ${Math.max(1, history.length)}`
+  $("step-label").textContent = project ? session.project.name : say(s?.label ?? "Documento nuevo")
   $("timeline").dataset.mode = mode
   $("play").innerHTML = icon(playing ? "pause" : "play")
   $("play").disabled = project || history.length < 2
-  $("play").setAttribute("aria-label", playing ? "Parar la repetición" : "Ver todo el proceso desde el principio")
+  $("play").setAttribute("aria-label", say(playing ? "Parar la repetición" : "Ver todo el proceso desde el principio"))
   const live = $("to-live")
   live.disabled = mode === "live"
   live.classList.toggle("is-off", !session.online)
-  live.querySelector("span").textContent = !session.online ? "Sin conexión" : mode === "live" ? "En directo" : "Volver al directo"
+  live.querySelector("span").textContent = say(!session.online ? "Sin conexión" : mode === "live" ? "En directo" : "Volver al directo")
   draw()
 })
 let doc = 0
@@ -88,7 +89,7 @@ function show(i) {
   const a = who(s.agent), shot = shots.get(s.seq)
   peek.style.setProperty("--c", a.color)
   peek.innerHTML = (shot ? `<img src="${shot}" alt="" width="208" height="130">` : "") +
-    `<b>${esc(s.label)}</b><span class="by">${isAgent(s.agent) ? `${badge(a.shape)}${esc(s.agent)}` : "Kulture"}<time>${clock(s.time)}</time></span>` + (s.ops > 1 ? `<span class="soft">${count(s.ops, "operación", "operaciones")}</span>` : "")
+    `<b>${esc(say(s.label))}</b><span class="by">${isAgent(s.agent) ? `${badge(a.shape)}${esc(s.agent)}` : "Kulture"}<time>${clock(s.time)}</time></span>` + (s.ops > 1 ? `<span class="soft">${count(s.ops, "operación", "operaciones")}</span>` : "")
   const x = (i + 0.5) * pitch(), half = peek.offsetWidth / 2, left = track.getBoundingClientRect().left
   peek.style.left = `${Math.max(half - left + 12, Math.min(innerWidth - left - half - 12, x))}px`
 }

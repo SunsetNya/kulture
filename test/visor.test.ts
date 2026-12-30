@@ -2,6 +2,7 @@
 
 import { test } from "node:test"
 import assert from "./asegura.ts"
+import { spawnSync } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -266,6 +267,9 @@ test("los módulos del visor encajan: nada pide un elemento, un icono o una func
 
   const icons = new Set(all(code["dom.js"].slice(code["dom.js"].indexOf("const PATHS")), /^ {2}(\w+): '/gm))
   for (const name of [...all(html, /data-icon="([^"]+)"/g), ...Object.values(code).flatMap((t) => all(t, /\bicon\("(\w+)"\)/g))]) assert.ok(icons.has(name), `falta el icono ${name}`)
+
+  // Un nombre repetido o una coma de menos dejan la página en blanco, y aquí no hay compilador
+  for (const f of files) { const r = spawnSync(process.execPath, ["--check", join(viewer, "js", f)], { encoding: "utf8" }); assert.equal(r.status, 0, `${f}: ${r.stderr}`) }
 
   const exported = Object.fromEntries(files.map((f) => [f, new Set([...all(code[f], /^export (?:async )?(?:function|const|let) ([\w$]+)/gm), ...all(code[f], /^export \{ (.+) \}/gm).flatMap((l) => l.split(", "))])]))
   for (const [file, text] of Object.entries(code))

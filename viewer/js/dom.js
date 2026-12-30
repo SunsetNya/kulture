@@ -1,24 +1,26 @@
 // Lo pequeño que usan todos los módulos del visor: buscar elementos, textos, iconos y avisos entre módulos.
 
+import { lang, say, tell } from "./words.js"
+
 export const $ = (id) => document.getElementById(id)
 export const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c])
 /** ¿Ha pedido la persona menos movimiento? Se mira cada vez: puede cambiarlo con el visor abierto. */
 export const calm = matchMedia("(prefers-reduced-motion: reduce)")
 
-const whole = new Intl.NumberFormat("es", { useGrouping: "always" }), one = new Intl.NumberFormat("es", { maximumFractionDigits: 1 })
+const whole = new Intl.NumberFormat(lang, { useGrouping: "always" }), one = new Intl.NumberFormat(lang, { maximumFractionDigits: 1 })
 export const num = (n) => whole.format(Math.round(n))
 export const dec = (n) => one.format(n)
 /** "1 cara", "2.288 caras" */
-export const count = (n, name, many = `${name}s`) => `${num(n)} ${n === 1 ? name : many}`
+export const count = (n, name, many = `${name}s`) => `${num(n)} ${say(n === 1 ? name : many)}`
 /** Una medida en la unidad en que se dice: 4 mm, 32 cm, 1,4 m */
 export const length = (m) => (m >= 1 ? `${dec(m)} m` : m >= 0.0095 ? `${dec(m * 100)} cm` : `${dec(m * 1000)} mm`)
 /** Tres medidas en una sola unidad: 32 × 13 × 24 cm */
 export function dims(size) {
   const top = Math.max(...size), [k, unit] = top >= 1 ? [1, "m"] : top >= 0.0095 ? [100, "cm"] : [1000, "mm"]
-  const f = new Intl.NumberFormat("es", { maximumFractionDigits: unit === "m" ? 2 : 1 })
+  const f = new Intl.NumberFormat(lang, { maximumFractionDigits: unit === "m" ? 2 : 1 })
   return `${size.map((v) => f.format(v * k)).join(" × ")} ${unit}`
 }
-export const clock = (t) => new Date(t).toLocaleTimeString("es", { hour12: false })
+export const clock = (t) => new Date(t).toLocaleTimeString(lang, { hour12: false })
 const plain = (s) => String(s).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
 /** Cómo se llama algo para una persona: el nombre que le puso la IA y, si hay varios iguales, su número. */
 export function called({ id, name }) {
@@ -31,8 +33,8 @@ export const matches = (text, words) => plain(text).includes(plain(words))
 /** "hoy, 13:27", "ayer, 9:05", "17 dic" */
 export function when(t) {
   const d = new Date(t), day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime(), back = Math.round((day(new Date()) - day(d)) / 864e5)
-  const hour = d.toLocaleTimeString("es", { hour: "numeric", minute: "2-digit" })
-  return back === 0 ? `hoy, ${hour}` : back === 1 ? `ayer, ${hour}` : d.toLocaleDateString("es", { day: "numeric", month: "short", ...(d.getFullYear() !== new Date().getFullYear() ? { year: "numeric" } : {}) })
+  const hour = d.toLocaleTimeString(lang, { hour: "numeric", minute: "2-digit" })
+  return back === 0 ? tell`hoy, ${hour}` : back === 1 ? tell`ayer, ${hour}` : d.toLocaleDateString(lang, { day: "numeric", month: "short", ...(d.getFullYear() !== new Date().getFullYear() ? { year: "numeric" } : {}) })
 }
 
 // ------------------------------------------------------------------ avisos entre módulos

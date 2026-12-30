@@ -2,10 +2,11 @@
 // la línea de tiempo. La figura hace falta: dos colores parecidos se confunden, un cubo y una pirámide no.
 
 import { bus } from "./dom.js"
+import { say } from "./words.js"
 
 /** Las figuras y su nombre, que se dice en voz alta en las etiquetas para lectores de pantalla. */
 const NAMES = { cube: "cubo", pyramid: "pirámide", sphere: "esfera", ring: "anillo", cylinder: "cilindro", gem: "gema", capsule: "cápsula", cone: "cono" }
-export const shapeName = (shape) => NAMES[shape] ?? NAMES.cube
+export const shapeName = (shape) => say(NAMES[shape] ?? NAMES.cube)
 
 // Dibujadas con luz desde arriba a la izquierda: `hi` la cara clara, `lo` la oscura
 const PARTS = {

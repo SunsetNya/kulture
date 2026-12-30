@@ -3,6 +3,7 @@
 
 import { $, bus, dec, esc, rewrite, when } from "./dom.js"
 import { session } from "./session.js"
+import { say, tell } from "./words.js"
 
 /** La imagen de algo guardado; de un vídeo, su portada. */
 const picture = (r, w) => `/api/picture?file=${encodeURIComponent(r.file)}&v=${r.time}${w ? `&w=${w}` : ""}`
@@ -68,10 +69,10 @@ function draw() {
   bar.hidden = !busy
   if (busy) bar.firstElementChild.style.transform = `scaleX(${live.of ? (live.samples ?? 0) / live.of : 0})`
   const secs = live?.seconds ? `, ${dec(live.seconds)} s` : ""
-  $("render-status").textContent = tab === "look" ? `Lo último que ha mirado ${look?.agent ?? "una IA"}`
-    : live ? (busy ? (live.samples ? `${live.video ? "Rodando" : "Calculando"}: ${live.samples} de ${live.of} ${live.video ? "fotogramas" : "muestras"}${secs}` : live.video ? "Preparando el vídeo…" : "Preparando la escena…") : live.status === "done" ? `Terminado: ${live.samples} ${live.video ? "fotogramas" : "muestras"}${secs}` : live.status === "cancelled" ? "Cancelado" : "No ha salido")
-    : first ? `${first.video ? "Un vídeo" : "El último"}, de ${when(first.time)}` : ""
-  rewrite($("render-past"), tab === "render" ? list.filter((r, i) => (live ? !isNow(r) : i > 0)).slice(0, 8).map((r) => `<li><button type="button" class="${r.video ? "is-film" : ""}" data-file="${esc(r.file)}" title="${r.video ? "Vídeo: " : ""}${esc(r.name)}, ${when(r.time)}"><img src="${picture(r, 240)}" alt="Render ${esc(r.name)}" width="120" height="80" loading="lazy"></button></li>`).join("") : "")
+  $("render-status").textContent = tab === "look" ? tell`Lo último que ha mirado ${look?.agent ?? say("una IA")}`
+    : live ? (busy ? (live.samples ? (live.video ? tell`Rodando: ${live.samples} de ${live.of} fotogramas${secs}` : tell`Calculando: ${live.samples} de ${live.of} muestras${secs}`) : say(live.video ? "Preparando el vídeo…" : "Preparando la escena…")) : live.status === "done" ? (live.video ? tell`Terminado: ${live.samples} fotogramas${secs}` : tell`Terminado: ${live.samples} muestras${secs}`) : say(live.status === "cancelled" ? "Cancelado" : "No ha salido"))
+    : first ? (first.video ? tell`Un vídeo, de ${when(first.time)}` : tell`El último, de ${when(first.time)}`) : ""
+  rewrite($("render-past"), tab === "render" ? list.filter((r, i) => (live ? !isNow(r) : i > 0)).slice(0, 8).map((r) => `<li><button type="button" class="${r.video ? "is-film" : ""}" data-file="${esc(r.file)}" title="${r.video ? say("Vídeo: ") : ""}${esc(r.name)}, ${when(r.time)}"><img src="${picture(r, 240)}" alt="Render ${esc(r.name)}" width="120" height="80" loading="lazy"></button></li>`).join("") : "")
 }
 panel.querySelector("[role=tablist]").addEventListener("click", (e) => {
   const b = e.target.closest("[data-tab]")
@@ -145,7 +146,7 @@ function drawBox() {
   A.alt = it.name
   box.classList.toggle("is-comparing", !!other)
   if (other) B.src = other.src
-  $("gallery-name").innerHTML = other ? `<b>${esc(other.name)}</b> frente a <b>${esc(it.name)}</b>` : `<b>${esc(it.name)}</b> <span class="soft">${esc(it.note ?? "")}</span>`
+  $("gallery-name").innerHTML = other ? tell`<b>${esc(other.name)}</b> frente a <b>${esc(it.name)}</b>` : `<b>${esc(it.name)}</b> <span class="soft">${esc(it.note ?? "")}</span>`
   // Se comparan imágenes: dos vídeos a la vez no se siguen
   $("gallery-compare").hidden = !!it.film || rival(at) < 0
   $("gallery-compare").setAttribute("aria-pressed", String(!!other))
@@ -164,7 +165,7 @@ function rival(at) {
 $("render-open").addEventListener("click", () => {
   const list = past(), src = image.getAttribute("src"), saved = state.tab === "look" ? -1 : mine().findIndex((r) => picture(r) === src || picture(r, 640) === src || isNow(r))
   if (saved >= 0) enlarge(list, saved)
-  else enlarge([{ src, thumb: src, name: state.tab === "look" ? "Lo que ha mirado la IA" : "Render de ahora", note: $("render-status").textContent }, ...(state.tab === "look" ? [] : list)], 0)
+  else enlarge([{ src, thumb: src, name: say(state.tab === "look" ? "Lo que ha mirado la IA" : "Render de ahora"), note: $("render-status").textContent }, ...(state.tab === "look" ? [] : list)], 0)
 })
 $("render-past").addEventListener("click", (e) => {
   const file = e.target.closest("[data-file]")?.dataset.file

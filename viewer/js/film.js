@@ -6,6 +6,7 @@ import { bus } from "./dom.js"
 import { binary, build, drawBones, measure, objects, recount, slotMaterials } from "./model.js"
 import { discard, skinned } from "./skinned.js"
 import { currentView, fitStage, lookThrough, onFrame, sceneBox, stir, wake, world } from "./stage.js"
+import { say } from "./words.js"
 
 /** Lo que se sabe de la escena que se ve: lo que dura, de dónde se pide su película y por qué cámara se mira. */
 let scene = { length: 0, url: "", camera: null, aspect: 1 }
@@ -42,7 +43,7 @@ export async function playFilm() {
   }
   if (loading !== mine) return made && unload(made)
   loading = null
-  if (!made) bus.emit("trouble", "No se pudo preparar la escena en movimiento.")
+  if (!made) bus.emit("trouble", say("No se pudo preparar la escena en movimiento."))
   else {
     film = made
     // Lo que suena llega aparte: mientras se prepara, la escena ya se mueve

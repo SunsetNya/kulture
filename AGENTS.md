@@ -13,7 +13,8 @@ Conéctate por MCP (herramientas `kulture_*`; `kulture connect` lo apunta en los
 Si el motor no está en marcha, la consola y MCP lo arrancan solos: no hace falta pedir a nadie que lo abra. En una copia del
 repositorio, sin instalar, la orden es `node src/cli.ts` en vez de `kulture`, y el puente MCP, `node src/mcp/server.ts`.
 
-`kulture open` enseña a la persona el visor; `kulture update` pone la última versión (`--check`, solo mira).
+`kulture open` enseña a la persona el visor; `kulture update` pone la última versión (`--check`, solo mira). El visor sale en español o en inglés,
+según el ordenador; `kulture language es|en|auto` lo cambia. **Habla con la persona, y titula los pasos y nombra las piezas, en su idioma**: es lo que lee.
 
 Ocho acciones:
 
@@ -371,6 +372,8 @@ van una detrás de otra si no dices `start`:
   Kulture cede el paso a los demás programas, también en la tarjeta; `KULTURE_PRIORITY=normal` lo evita: para un rodaje largo con el PC desatendido.
 - **Un ejecutable propio**, `native/bin/`: la tarjeta gráfica con sus unidades de trazado de rayos (Rust, en `native/`). Sin él, o con
   `KULTURE_GPU=dawn`, se traza con `webgpu`, unas cinco veces más despacio.
+- **Un texto nuevo para la persona va en los dos idiomas**: en el visor se escribe en español con `say("…")` o `` tell`…` `` y su traducción, en `viewer/js/en.js`
+  (también el `label` de cada operación).
 - Tests: `npm test` (deben pasar todos). Demostraciones: `npm start` y, en otra consola, `npm run demo`
   (guerrero), `npm run demo:criatura` (orgánico), `npm run demo:soporte` (duro: booleanas y biseles),
   `npm run demo:acabado` (texturas, luces y render del soporte), `npm run demo:esqueleto` (esqueleto y animación) o

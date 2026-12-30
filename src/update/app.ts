@@ -2,10 +2,11 @@
 // por /api/app. Solo existe en el servidor de verdad: un motor suelto o el de una prueba no mira nada en internet.
 
 import { spawn } from "node:child_process"
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { basename, join, relative } from "node:path"
 import { type Client, LINE, clients, connect, disconnect } from "../connect/clients.ts"
 import { KultureError } from "../core/errors.ts"
+import { type Tongue, computerTongue, tongueOf } from "../core/tongue.ts"
 import { VERSION } from "../core/version.ts"
 import type { Kulture } from "../engine.ts"
 import { ENTRY, INSTALL } from "../home.ts"
@@ -44,18 +45,23 @@ export class App {
 
   // ------------------------------------------------------------------ lo que elige la persona
   private get settings(): string { return join(this.k.root, ".kulture", "ajustes.json") }
-  get auto(): boolean {
+  private get chosen(): { autoUpdate?: boolean; language?: Tongue } {
     try {
-      return JSON.parse(readFileSync(this.settings, "utf8")).autoUpdate !== false
+      return JSON.parse(readFileSync(this.settings, "utf8")) ?? {}
     } catch {
-      return true
+      return {}
     }
   }
-  private setAuto(on: boolean): void {
-    let had: object = {}
-    if (existsSync(this.settings)) try { had = JSON.parse(readFileSync(this.settings, "utf8")) } catch {}
+  private choose(more: object): void {
+    const all = { ...this.chosen, ...more }
     mkdirSync(join(this.k.root, ".kulture"), { recursive: true })
-    writeFileSync(this.settings, JSON.stringify({ ...had, autoUpdate: on }, null, 2))
+    writeFileSync(this.settings, JSON.stringify(all, null, 2))
+  }
+  get auto(): boolean { return this.chosen.autoUpdate !== false }
+  /** En qué idioma se enseña el visor: el que haya elegido la persona o, si no, el del ordenador. */
+  get tongue(): Tongue {
+    const { language } = this.chosen
+    return process.env.KULTURE_LANG ? tongueOf(process.env.KULTURE_LANG) : language === "es" || language === "en" ? language : computerTongue()
   }
 
   // ------------------------------------------------------------------ marcha
@@ -154,8 +160,8 @@ export class App {
     const r = this.latest, on = this.phase !== "idle" && this.phase !== "checking" && r
     const fell = this.install && r && which(this.install).bad?.includes(r.version) ? { code: "went_back", message: `La ${r.version} no arrancó en este equipo, y se ha vuelto a la ${VERSION}. Se probará con la siguiente.` } : null
     return {
-      ok: true, version: VERSION, installed: !!this.install, folder: join(this.k.root, "proyectos"), auto: this.auto, phase: this.phase,
-      ...(on ? { next: { version: r.version, notes: r.notes, date: r.date, size: r.size } } : {}),
+      ok: true, version: VERSION, installed: !!this.install, folder: join(this.k.root, "proyectos"), auto: this.auto, language: this.chosen.language ?? "auto", tongue: this.tongue, phase: this.phase,
+      ...(on ? { next: { version: r.version, notes: r.notes, ...(r.notesEn ? { notesEn: r.notesEn } : {}), date: r.date, size: r.size } } : {}),
       ...(this.phase === "bringing" ? { done: Math.round(this.done * 100) / 100 } : {}),
       ...(this.checked ? { checked: this.checked } : {}), ...(this.error ?? fell ? { trouble: this.error ?? fell } : {}),
     }
@@ -165,8 +171,13 @@ export class App {
     if (action === undefined || action === "status") return this.status()
     if (action === "auto") {
       if (typeof req.on !== "boolean") throw new KultureError("bad_params", "Falta `on`: true o false.", { path: "on", example: { action: "auto", on: true } })
-      this.setAuto(req.on)
+      this.choose({ autoUpdate: req.on })
       if (req.on && this.install) this.later(500)
+      return this.status()
+    }
+    if (action === "language") {
+      if (!["auto", "es", "en"].includes(req.language)) throw new KultureError("bad_params", "`language` es auto (el del ordenador), es o en.", { path: "language", received: req.language })
+      this.choose({ language: req.language === "auto" ? undefined : req.language })
       return this.status()
     }
     if (action === "check") {
@@ -187,7 +198,7 @@ export class App {
     if (action === "agents") return { ok: true, agents: clients().map(told), /** Para pegarlo en cualquier otra. */ other: { mcpServers: { kulture: { command: LINE[0], args: LINE.slice(1) } } } }
     if (action === "connect") return { ok: true, agents: connect(one(req.agents)).map(told) }
     if (action === "disconnect") return { ok: true, agents: disconnect(one(req.agents)).map(told) }
-    throw new KultureError("bad_params", `No existe la acción "${action}".`, { path: "action", expected: "status, check, update, auto, agents, connect o disconnect" })
+    throw new KultureError("bad_params", `No existe la acción "${action}".`, { path: "action", expected: "status, check, update, auto, language, agents, connect o disconnect" })
   }
 }
 const told = ({ id, name, state, reload, trouble }: Client): Record<string, unknown> => ({ id, name, state, reload, ...(trouble ? { trouble } : {}) })
